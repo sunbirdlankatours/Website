@@ -459,6 +459,8 @@
         ['title', 'Tour name', 'text'],
         ['tagline', 'Tagline', 'text', 'One short line under the name.'],
         ['duration', 'Length', 'text', 'For example “10 days” or “1 day”. Used to sort tours by length.'],
+        ['shortest_days', 'Shortest it can be (days)', 'number', 'The fewest days the team could do this tour in. Leave empty if it only works at its set length. The Planner’s gaps use it.'],
+        ['longest_days', 'Longest it can be (days)', 'number', 'The most days it could stretch to. Leave empty if it only works at its set length.'],
         ['category', 'Type', 'select', '', [['bespoke', 'Multi-day tour'], ['wildlife', 'Day tour']]],
         ['themes', 'Categories', 'themes', 'Tap to add or remove. The first one is the main category: it sets the breadcrumb.'],
         ['best_months', 'Best months', 'text', 'For example “Dec-Apr”. Shown as “Best …” on the tour.'],
@@ -519,8 +521,13 @@
   const LISTS = {
     reviews: {
       path: 'content/testimonials.txt', title: 'Guest reviews', one: 'review',
-      intro: 'Shown on the home and About pages.',
-      cols: [['name', 'Name', 'text'], ['review', 'Review', 'textarea'], ['photo', 'Photo', 'photo', 'people']],
+      intro: 'Shown on the home and About pages and on every tour page, newest trip first. Use a few of the guest’s own sentences: cut with …, fix spelling only, never change their words. No photo? Their first letter is shown.',
+      cols: [['name', 'Name', 'text'], ['review', 'Review', 'textarea'], ['photo', 'Photo', 'photo', 'people'],
+        ['from', 'From (country)', 'text'], ['travelled', 'Travelled (like Oct 2026)', 'text'],
+        ['who', 'Travelled with', 'select', [['family', 'Family'], ['couple', 'Couple'], ['friends', 'Friends'], ['solo', 'On their own']]],
+        ['stars', 'Stars', 'select', [['5', '5'], ['4', '4'], ['3', '3'], ['2', '2'], ['1', '1']]],
+        ['link', 'Link to the review on Tripadvisor', 'text'],
+        ['tours', 'Trip was close to (optional)', 'tours', 'Pick the tours this guest’s trip was like. Their words come first on those tour pages.']],
     },
     partners: {
       path: 'content/partners.txt', title: 'Partner logos', one: 'logo',
@@ -549,6 +556,9 @@
   const categories = () => filesIn('content/categories/').filter(f => f.path.endsWith('.md'))
     .map(f => ({ slug: stem(f.path), ...docMeta(f.path) }))
     .sort((a, b) => (+a.order || 99) - (+b.order || 99));
+  const tourList = () => filesIn('content/tours/').filter(f => f.path.endsWith('.md'))
+    .map(f => ({ slug: stem(f.path), ...docMeta(f.path) }))
+    .sort((a, b) => ((+a.order || 999) - (+b.order || 999)) || String(a.title || a.slug).localeCompare(String(b.title || b.slug)));
   const placeNames = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md'))
     .map(f => docMeta(f.path).name).filter(Boolean).sort();
 
@@ -561,6 +571,8 @@
     ['#/inquiries', 'Inquiries', 'mail'],
     ['#/team', 'Team', 'user'],
     ['#/photos', 'Photos', 'photo'],
+    null,
+    ['#/planner', 'Planner', 'plan'],
     null,
     ['#/c/tours', 'Tours', 'map'],
     ['#/c/destinations', 'Destinations', 'pin'],
@@ -588,6 +600,7 @@
     car: 'M5 16h14M6 16l1.5-5.5A2 2 0 0 1 9.4 9h5.2a2 2 0 0 1 1.9 1.5L18 16v3h-2v-1.5H8V19H6zM8 13.5h.01M16 13.5h.01',
     gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z',
     list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+    plan: 'M9 4h6v3H9zM9 5.5H6V21h12V5.5h-3M9 13.5l2 2 4-4',
     mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0',
     ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
@@ -787,6 +800,26 @@
         }, i >= 0 ? h('b', i + 1) : null, c.name || c.slug, i === 0 ? h('em', 'main') : null);
       }),
       ...sel.filter(s => !cats.some(c => c.slug === s)).map(s => h('span.chip.on.unknown', { title: 'No category file has this name' }, s)));
+    draw();
+    return box;
+  }
+
+  // the tours a guest's trip was close to (reviews list, "tours" column, kept as "family-tour, udawalawe-jeep-safari"):
+  // the chosen ones as chips (tap to take one off) and a menu to add another
+  function toursField(value, onChange) {
+    const sel = String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+    const tours = tourList();
+    const known = s => tours.find(t => t.slug === s);
+    const box = h('div.chips');
+    const draw = () => {
+      const add = h('select', [h('option', { value: '' }, sel.length ? 'Add another tour…' : 'Choose a tour…')]
+        .concat(tours.filter(t => !sel.includes(t.slug)).map(t => h('option', { value: t.slug }, t.title || t.slug))));
+      add.addEventListener('change', () => { if (add.value) { sel.push(add.value); onChange(sel.join(', ')); draw(); } });
+      box.replaceChildren(...sel.map(s => h('button.chip.on' + (known(s) ? '' : '.unknown'), {
+        type: 'button', title: known(s) ? 'Take this tour off' : 'No tour file has this name',
+        onclick: () => { sel.splice(sel.indexOf(s), 1); onChange(sel.join(', ')); draw(); },
+      }, known(s) ? known(s).title || s : s, ' ×')), add);
+    };
     draw();
     return box;
   }
@@ -1424,6 +1457,7 @@
     const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
     const tiles = [
       ['#/inquiries', 'Inquiries', inq.counts.new ? plural(inq.counts.new, 'new letter') : 'From the website', 'Read and answer trip requests', 'mail'],
+      ['#/planner', 'Planner', plan.items ? plural(planTours().filter(it => counted(it.data)).length, 'tour') + ' to make' : 'New tours to make', 'The line-up and its gaps', 'plan'],
       ['#/photos', 'Photos', plural(images().length, 'photo'), 'Upload, replace and find photos', 'photo'],
       ['#/c/tours', 'Tours', plural(n('content/tours/'), 'tour'), 'Days, photos, months and text', 'map'],
       ['#/c/destinations', 'Destinations', plural(n('content/destinations/'), 'place'), 'Attractions and hidden gems', 'pin'],
@@ -1672,6 +1706,8 @@
         const photoCol = L.cols.findIndex(c => c[2] === 'photo');
         const fieldsEls = L.cols.map((c, ci) => {
           if (c[2] === 'photo') return null;
+          if (c[2] === 'select') return field(c[1], null, selectInput(c[3], r[ci] || '', v => { r[ci] = v; changedSoon(); }));
+          if (c[2] === 'tours') return field(c[1], c[3] || null, toursField(r[ci] || '', v => { r[ci] = v; changedSoon(); }), true);
           return field(c[1], null, textInput(r[ci] || '', v => { r[ci] = v; changedSoon(); }, { multiline: c[2] === 'textarea', rows: c[2] === 'textarea' ? 3 : 1 }), c[2] === 'textarea');
         });
         return h('div.row-card',
@@ -1728,7 +1764,7 @@
       refreshSaveBar();
     };
     const body = h('div');
-    const LABELS = { web3forms_key: 'Enquiry form key (web3forms)', inquiry_api: 'Inquiry box address (Cloudflare)', tawk_chat: 'Live chat (tawk.to)', chat_box: 'Our own chat box (on / off)',google_tag: 'Google tag (analytics)', phone_link: 'Phone (for the call link)', phone2: 'Second phone', phone2_link: 'Second phone (for the call link)', whatsapp: 'WhatsApp number', email2: 'Second email', admin_repo: 'GitHub repository', admin_branch: 'GitHub branch' };
+    const LABELS = { web3forms_key: 'Enquiry form key (web3forms)', inquiry_api: 'Inquiry box address (Cloudflare)', tawk_chat: 'Live chat (tawk.to)', chat_box: 'Our own chat box (on / off)',google_tag: 'Google tag (analytics)', phone_link: 'Phone (for the call link)', phone2: 'Second phone', phone2_link: 'Second phone (for the call link)', whatsapp: 'WhatsApp number', email2: 'Second email', admin_repo: 'GitHub repository', admin_branch: 'GitHub branch', tripadvisor_rating: 'Tripadvisor score (like 4.9)', tripadvisor_reviews: 'Number of Tripadvisor reviews' };
     const draw = () => {
       // blank lines split the file into groups; a group's first note is its title
       const groups = [];
@@ -1827,6 +1863,7 @@
       inqAuth.token = '';
       inqAuth.user = null;
       inq.items = null;
+      plan.items = null;
       try { localStorage.removeItem(INQ_KEY); sessionStorage.removeItem(INQ_KEY); } catch (e) { /* nothing stored */ }
       setInquiryBadge();
     },
@@ -2216,6 +2253,400 @@
         h('p.card-help', 'Everyone on the team can change the website and read every inquiry, so only add people you trust.')), addForm)));
   }
 
+  // ------------------------------------------------------------------ planner
+  // The tours the team means to make, so the tour search has a good answer for every kind of traveller, and
+  // where the line-up has gaps. Planned tours and notes are kept by the inquiry box, so only the team sees
+  // them (the website's files are public on GitHub). The gaps are worked out from the real tour files plus
+  // the planned tours that aren't live or dropped yet.
+  const PL_STATUS = ['Idea', 'Writing', 'Ready', 'Live', 'Dropped'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const WX = { G: 'best weather', M: 'mixed', R: 'rainy' };
+  const LENGTHS = [['Day trip', 1, 1], ['About a week', 5, 8], ['10 days or so', 9, 13], ['Two weeks or more', 14, 99]];
+  const plan = { items: null, filter: 'all' };
+  const capWord = w => String(w || '').charAt(0).toUpperCase() + String(w || '').slice(1);
+  const planTours = () => (plan.items || []).filter(it => it.kind === 'tour');
+  const planNotes = () => (plan.items || []).filter(it => it.kind === 'note');
+  const counted = d => !['Live', 'Dropped'].includes(d.status); // a live one counts from its real tour file instead
+
+  // the trip words of the tour search (each category's "word"), in the categories' order
+  const tripWords = () => {
+    const w = categories().map(c => c.word).filter(Boolean);
+    return w.length ? w : ['beaches', 'safaris', 'family fun', 'history', 'romance', 'wellness', 'adventure'];
+  };
+
+  // "Dec-Apr, Nov" -> month numbers, read the way build.py reads best_months and mixed_months
+  function monthsIn(spec) {
+    const out = new Set();
+    const num = x => MON.indexOf(x.charAt(0).toUpperCase() + x.slice(1, 3).toLowerCase());
+    String(spec || '').split(',').map(s => s.trim()).filter(Boolean).forEach(part => {
+      const [a, b] = part.split(/\s*[-–]\s*/).map(num);
+      if (a < 0) return;
+      if (b == null || b < 0) { out.add(a); return; }
+      for (let m = a; ; m = (m + 1) % 12) { out.add(m); if (m === b) break; }
+    });
+    return out;
+  }
+  const seasonOf = (best, mixed) => {
+    if (!best) return '';
+    const b = monthsIn(best), m = monthsIn(mixed);
+    return MON.map((_, i) => (b.has(i) ? 'G' : m.has(i) ? 'M' : 'R')).join('');
+  };
+
+  // the tours on the website, and the planned ones, in one shape for counting gaps
+  function siteTours() {
+    const wordOf = {};
+    categories().forEach(c => { if (c.word) wordOf[c.slug] = c.word; });
+    return filesIn('content/tours/').filter(f => f.path.endsWith('.md')).map(f => {
+      const m = docMeta(f.path);
+      const days = parseInt(m.duration, 10) || 0;
+      const themes = Array.isArray(m.themes) ? m.themes : m.themes ? [m.themes] : [];
+      return {
+        days, shortest: parseInt(m.shortest_days, 10) || days, longest: parseInt(m.longest_days, 10) || days,
+        words: themes.map(s => wordOf[s]).filter(Boolean), months: seasonOf(m.best_months, m.mixed_months),
+      };
+    });
+  }
+  function planShape(d) {
+    const days = +d.days || 0;
+    return { days, shortest: +d.shortest || days, longest: +d.longest || days, words: [d.main].concat(d.also || []).filter(Boolean), months: d.months || '' };
+  }
+
+  async function loadPlanner() {
+    plan.items = (await inqApi('GET', '/api/planner')).items;
+  }
+
+  function planBlocked(e) {
+    if (!inqBase() || (e && e.status === 503)) return inquiryBlocked(e);
+    if (e && e.status === 404) {
+      return h('div.note', h('b', 'The planner isn’t switched on in the inquiry box yet. '),
+        'The inquiry box on Cloudflare needs its new version: run ', h('code', 'npx wrangler deploy'), ' in the worker folder.');
+    }
+    return h('div.note', h('b', 'The planner could not be loaded. '), (e && e.message) || '');
+  }
+
+  // twelve small squares, one per month: gold = best weather, sand = mixed, blue = rainy. With onChange,
+  // clicking a month goes best → mixed → rainy → not set.
+  function monthStrip(code, onChange) {
+    let c = String(code || '').padEnd(12, ' ').slice(0, 12).split('');
+    const box = h('div.mstrip' + (onChange ? '.edit' : ''));
+    const draw = () => box.replaceChildren(...MON.map((m, i) => {
+      const v = c[i].trim();
+      const label = m + ': ' + (WX[v] || 'not set');
+      if (!onChange) return h('i.' + (v || 'x'), { title: label }, m.charAt(0));
+      return h('button.' + (v || 'x'), {
+        type: 'button', title: label + ' (click to change)', 'aria-label': label,
+        onclick: () => {
+          c[i] = v === 'G' ? 'M' : v === 'M' ? 'R' : v === 'R' ? ' ' : 'G';
+          const s = c.join('');
+          onChange(s.trim() ? s : '');
+          draw();
+        },
+      }, h('span', m.charAt(0)), h('small', m));
+    }));
+    draw();
+    return box;
+  }
+  const wxKey = () => h('span.pl-key', ['G', 'M', 'R'].map(k => h('span', h('i.' + k), capWord(WX[k]))));
+
+  function segInput(options, value, onChange) {
+    const box = h('div.seg');
+    const draw = () => box.replaceChildren(...options.map(([k, label]) => {
+      const on = String(value) === String(k);
+      return h('button' + (on ? '.on.' + slugify(String(k)) : ''), { type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick: () => { value = k; onChange(k); draw(); } }, label);
+    }));
+    draw();
+    return box;
+  }
+
+  function wordChips(sel, words, onChange) {
+    sel = (sel || []).slice();
+    const box = h('div.chips');
+    const draw = () => box.replaceChildren(...words.map(w => {
+      const on = sel.includes(w);
+      return h('button.chip' + (on ? '.on' : ''), { type: 'button', onclick: () => { sel = on ? sel.filter(x => x !== w) : sel.concat([w]); onChange(sel.slice()); draw(); } }, capWord(w));
+    }));
+    draw();
+    return box;
+  }
+
+  const planPill = s => h('span.pl-pill.' + slugify(s || 'Idea'), s || 'Idea');
+
+  function planTabs(on) {
+    const n = planTours().filter(it => it.data.status !== 'Dropped').length;
+    return h('nav.seg.pl-tabs', [['', 'New tours', n], ['gaps', 'Gaps'], ['reference', 'Reference']].map(([k, label, c]) =>
+      h('a' + (on === k ? '.on' : ''), { href: '#/planner' + (k ? '/' + k : '') }, label, c != null ? h('b', String(c)) : null)));
+  }
+  const planPage = (on, sub, ...kids) => main.replaceChildren(page('Line-up', 'Planner', sub, planTabs(on), kids));
+
+  async function viewPlanner(tab, id) {
+    const blank = body => main.replaceChildren(page('Line-up', 'Planner', 'The tours we mean to make, and the gaps in the line-up.', body));
+    if (!inqBase()) return blank(planBlocked(null));
+    if (!inqAuth.token) return teamLogin();
+    if (!plan.items) {
+      loading('Opening the planner…');
+      try { await loadPlanner(); } catch (e) {
+        if (e.status === 401) return; // the sign-in screen is shown
+        return blank(planBlocked(e));
+      }
+    }
+    if (tab === 'tour' && id === 'new') { viewPlanList(); return newPlanTour(); }
+    if (tab === 'tour') return viewPlanTour(Number(id));
+    if (tab === 'gaps') return viewGaps();
+    if (tab === 'reference') return viewReference();
+    if (tab) return notFound();
+    return viewPlanList();
+  }
+
+  function viewPlanList() {
+    const items = planTours();
+    const counts = { all: items.length };
+    items.forEach(it => { const s = it.data.status || 'Idea'; counts[s] = (counts[s] || 0) + 1; });
+    const chips = h('div.inq-chips');
+    const list = h('div.doc-list.pl-list');
+    const draw = () => {
+      chips.replaceChildren(...[['all', 'All']].concat(PL_STATUS.map(s => [s, s])).map(([k, label]) => h('button.inq-chip' + (plan.filter === k ? '.on' : ''),
+        { type: 'button', onclick: () => { plan.filter = k; draw(); } }, label, h('b', String(counts[k] || 0)))));
+      const rows = items.filter(it => plan.filter === 'all' || (it.data.status || 'Idea') === plan.filter)
+        .sort((a, b) => ((+a.data.priority || 9) - (+b.data.priority || 9)) || String(a.data.slot || '~').localeCompare(String(b.data.slot || '~')) || a.id - b.id);
+      if (!rows.length) {
+        list.replaceChildren(h('p.inq-empty', plan.filter === 'all' ? 'No planned tours yet. Add the first idea.' : 'None here.'));
+        return;
+      }
+      list.replaceChildren(...rows.map(it => {
+        const d = it.data;
+        const range = +d.shortest && +d.longest && (+d.shortest !== +d.days || +d.longest !== +d.days) ? ' (' + d.shortest + '–' + d.longest + ')' : '';
+        return h('a.doc-row.pl-row', { href: '#/planner/tour/' + it.id },
+          h('span.pl-pri.p' + (d.priority || 0), { title: d.priority ? 'Priority ' + d.priority : 'No priority yet' }, d.priority || '–'),
+          h('div.dr-text', h('b', d.tour_name || d.name || 'Untitled idea'),
+            h('small', [d.tour_name && d.name !== d.tour_name ? d.name : '', capWord(d.main), d.days ? plural(+d.days, 'day') + range : ''].filter(Boolean).join(' · '))),
+          monthStrip(d.months),
+          planPill(d.status));
+      }));
+    };
+    draw();
+    planPage('', 'The tours we mean to make, best first. Each one fills a gap where the tour search has nothing good to show. Open one to fill in its route, highlights and the rest.',
+      h('div.list-bar', chips, h('a.btn.gold', { href: '#/planner/tour/new' }, icon('plus'), 'New tour idea')),
+      list,
+      h('p.muted.small.pl-foot', 'Priority 1 = make it first. Months: ', wxKey()));
+  }
+
+  async function newPlanTour() {
+    const name = await askText('New tour idea', 'Working name', '', 'For example “Beach week on the east coast”. You can change it, and fill in the rest, after this.');
+    if (!name) { location.replace('#/planner'); return; }
+    try {
+      const r = await inqApi('POST', '/api/planner', '', { kind: 'tour', data: { name, priority: 2, status: 'Idea' } });
+      plan.items.push(r.item);
+      location.replace('#/planner/tour/' + r.item.id);
+    } catch (e) {
+      toast(e.message, { bad: true });
+      location.replace('#/planner');
+    }
+  }
+
+  function viewPlanTour(id) {
+    let it = planTours().find(x => x.id === id);
+    if (!it) return notFound();
+    let d = JSON.parse(JSON.stringify(it.data));
+    let orig = JSON.stringify(d);
+    const set = (k, v) => { d[k] = v; changedSoon(); };
+    const words = tripWords();
+    const txt = (k, opts) => textInput(d[k], v => set(k, v), opts);
+    const area = (k, rows, placeholder) => txt(k, { multiline: true, rows: rows || 2, placeholder });
+    const num = k => textInput(d[k], v => set(k, v.trim() === '' ? '' : Math.max(0, Math.round(+v) || 0)), { type: 'number' });
+    const lab = (label, control) => h('label.pl-num', h('span', label), control);
+    const head = h('p.lead');
+    const drawHead = () => head.replaceChildren([it.data.slot, it.updated_by ? 'Last changed by ' + it.updated_by + (it.updated ? ' · ' + whenText(it.updated) : '') : '']
+      .filter(Boolean).join(' · '));
+
+    const ed = {
+      isDirty: () => JSON.stringify(d) !== orig,
+      discard: () => { setEditor(null); viewPlanTour(id); },
+      save: async () => {
+        setStatus('busy', 'Saving…');
+        try {
+          const r = await inqApi('PATCH', '/api/planner', '', { id: it.id, version: it.version, data: d });
+          Object.assign(it, r.item);
+          d = JSON.parse(JSON.stringify(it.data));
+          orig = JSON.stringify(d);
+          refreshSaveBar();
+          drawHead();
+          title.textContent = d.tour_name || d.name || 'Untitled idea';
+          setStatus('ok', 'Saved');
+          toast('Saved');
+        } catch (e) {
+          setStatus('bad', 'Not saved');
+          if (!e.conflict) { toast(e.message, { bad: true }); return; }
+          try { await loadPlanner(); } catch (e2) { toast(e2.message, { bad: true }); return; }
+          const fresh = planTours().find(x => x.id === id);
+          if (!fresh) { toast('This tour was deleted by someone else.', { bad: true }); return; }
+          const pick = await dialog({
+            title: 'Someone else changed this tour',
+            body: h('p', e.message, ' Keep your version (it replaces theirs) or load theirs (your changes here are lost)?'),
+            actions: [['Load their version', 'theirs', 'ghost'], ['Keep mine', 'mine']],
+          });
+          if (pick === 'theirs') { setEditor(null); viewPlanTour(id); setStatus('ok', 'Their version loaded'); }
+          if (pick === 'mine') { it = fresh; ed.save(); }
+        }
+      },
+    };
+
+    const del = async () => {
+      if (!await confirmBox('Delete this tour idea?', '“' + (d.tour_name || d.name || 'This idea') + '” is removed from the planner for good. This can’t be undone. (To keep it for later, set its status to Dropped instead.)', 'Delete', true)) return;
+      try {
+        await inqApi('DELETE', '/api/planner', '?id=' + it.id);
+        plan.items = plan.items.filter(x => x.id !== it.id);
+        setEditor(null);
+        toast('Deleted');
+        location.hash = '#/planner';
+      } catch (e) { toast(e.message, { bad: true }); }
+    };
+
+    const title = h('h1', d.tour_name || d.name || 'Untitled idea');
+    drawHead();
+    main.replaceChildren(h('div.page',
+      h('header.page-head', h('div', h('p.kicker', h('a', { href: '#/planner' }, 'Planner')), title, head)),
+      h('section.card', h('div.card-head', h('h2', 'What the tour should be'),
+        h('p.card-help', 'Worked out from what travellers search for and the site’s own weather. Change anything the team knows better.')),
+      h('div.fields',
+        field('Working name', 'A placeholder until the tour has its real name.', txt('name')),
+        field('Priority', '1 = make it first.', segInput([[1, '1'], [2, '2'], [3, '3']], d.priority, v => set('priority', v))),
+        field('Main kind', 'The one kind of trip this tour is mainly about.', selectInput(words.map(w => [w, capWord(w)]), d.main || '', v => set('main', v))),
+        field('Also has', 'One or two more kinds.', wordChips(d.also, words, v => set('also', v))),
+        field('Length', 'Days it’s planned for, and the shortest and longest the team could make it. Travellers asking for “about a week” see it if the range reaches 5–8 days.',
+          h('div.pl-len', lab('Days', num('days')), lab('Shortest', num('shortest')), lab('Longest', num('longest'))), true),
+        field('Weather by month', 'Click a month to change it. Planned from the weather of the areas it would visit: update it once the route is written.',
+          h('div', monthStrip(d.months, v => set('months', v)), h('p.muted.small', wxKey())), true),
+        field('Areas with good weather then', null, area('areas')),
+        field('Good for', 'Couples, families with kids (from what age), solo, friends.', txt('good_for')),
+        field('Why we need it', null, area('why', 3), true),
+        field('What people search for', null, area('search')),
+        field('Tour search answers it fixes', 'The answers that have nothing good to show without it.', txt('fixes')),
+        field('Notes for the team', null, area('notes'), true))),
+      h('section.card.pl-team', h('div.card-head', h('h2', 'The team fills in'),
+        h('p.card-help', 'Written by the team, by hand. When it’s ready, it becomes a real tour under Tours.')),
+      h('div.fields',
+        field('Tour name', 'The name guests will see.', txt('tour_name')),
+        field('Status', null, segInput(PL_STATUS.map(s => [s, s]), d.status || 'Idea', v => set('status', v))),
+        field('Route: places day by day', 'The overnight place for each day, for example: D1 Negombo · D2 Negombo → Sigiriya · D3 Minneriya …', area('route', 4), true),
+        field('Starts and ends', 'For example “Airport (CMB) → Colombo”. Day trips: the towns or hotels you pick up from, and how many hours.', txt('starts')),
+        field('Longest drive (hours)', 'The longest day on the road, so nobody is surprised.', txt('drive')),
+        field('3 highlights', 'Three short lines in your words. The tour search shows them as the reasons a tour fits.', area('highlights', 3), true),
+        field('Pace', null, selectInput([['Easy', 'Easy'], ['Medium', 'Medium'], ['Active', 'Active']], d.pace || '', v => set('pace', v))),
+        field('Stays', null, selectInput([['Comfort', 'Comfort'], ['Boutique', 'Boutique'], ['Luxury', 'Luxury'], ['Mixed', 'Mixed']], d.stays || '', v => set('stays', v))),
+        field('Price from (US$ per person, 2 sharing)', 'The lowest real price in low season. Leave empty for “Price on request”.', txt('price')),
+        field('Photo ready?', 'One wide photo, at least 1600 px across.', selectInput([['Yes', 'Yes'], ['No', 'No']], d.photo || '', v => set('photo', v))))),
+      h('p', h('button.btn.danger-text.sm', { type: 'button', onclick: del }, 'Delete this tour idea'))));
+    growAll(main);
+    setEditor(ed);
+  }
+
+  async function viewGaps() {
+    loading('Working out the gaps…');
+    await S.ready;
+    const site = siteTours();
+    const planned = planTours().filter(it => counted(it.data)).map(it => planShape(it.data));
+    const after = site.concat(planned);
+    const words = tripWords();
+    const count = (list, w, lo, hi) => list.filter(t => t.shortest > 0 && t.words.includes(w) && t.shortest <= hi && t.longest >= lo).length;
+    const span = l => (l[1] === l[2] ? '1 day' : l[2] > 90 ? l[1] + '+ days' : l[1] + '–' + l[2] + ' days');
+    const grid = (name, list) => h('div.gap-box', h('h3', name), h('div.gap-scroll', h('table.gap-grid',
+      h('thead', h('tr', h('th', ''), LENGTHS.map(l => h('th', l[0], h('small', span(l)))))),
+      h('tbody', words.map(w => h('tr', h('th', capWord(w)), LENGTHS.map(l => {
+        const n = count(list, w, l[1], l[2]);
+        return h('td.z' + Math.min(n, 2), String(n));
+      })))))));
+    const best = list => MON.map((_, m) => list.filter(t => t.days > 1 && t.months.charAt(m) === 'G').length);
+    const mrow = (name, list) => h('tr', h('th', name), best(list).map(n => h('td.z' + (n === 0 ? 0 : n < 3 ? 1 : 2), String(n))));
+    planPage('gaps', 'Where the tour search has nothing good to show. Red = no tour at all, sand = only one, green = a real choice.',
+      !S.files.length ? h('div.note', 'The website’s files could not be read, so the tours on the site aren’t counted.') : null,
+      h('section.card', h('div.card-head', h('h2', 'Kind of trip and length'),
+        h('p.card-help', 'A tour counts for every kind it has, and for each length its shortest to longest days reach into. “After” adds the planned tours that aren’t live or dropped yet. Fill in “Shortest it can be” and “Longest it can be” on a tour under Tours and it counts for more lengths.')),
+      h('div.gap-pair', grid('Now: tours on the site', site), grid('After: with the planned tours', after))),
+      h('section.card', h('div.card-head', h('h2', 'Month by month'),
+        h('p.card-help', 'Longer tours (2 days or more) at their best weather in each month. Red = none, sand = one or two, green = three or more.')),
+      h('div.gap-scroll', h('table.gap-grid.months',
+        h('thead', h('tr', h('th', ''), MON.map(m => h('th', m)))),
+        h('tbody', mrow('Now', site), mrow('After', after))))));
+  }
+
+  async function viewReference() {
+    loading();
+    await S.ready;
+    const bt = filesIn('content/pages/').map(f => f.path).find(p => /^weather_regions:/m.test(textOf(p)));
+    const m = bt ? docMeta(bt) : {};
+    const regions = (Array.isArray(m.weather_regions) ? m.weather_regions : []).map(r => r.split('|').map(s => s.trim()));
+    const events = Array.isArray(m.weather_events) ? m.weather_events : [];
+    const weather = regions.length
+      ? h('div.gap-scroll', h('table.gap-grid.wx',
+        h('thead', h('tr', h('th', ''), MON.map(x => h('th', x)))),
+        h('tbody', regions.map(([name, places, b, mx]) => h('tr', h('th', name, places ? h('small', places) : null),
+          seasonOf(b, mx).split('').map((c, i) => h('td.wx-' + c, { title: MON[i] + ': ' + WX[c] }, c)))))))
+      : h('p.muted', 'The weather areas could not be read from the Best time to visit page.');
+
+    const notesBox = h('div');
+    const drawNotes = () => notesBox.replaceChildren(...planNotes().map(noteCard),
+      h('button.btn.sm.add', { type: 'button', onclick: addNote }, icon('plus'), 'Add a note'));
+    const addNote = async () => {
+      const t = await askText('New note', 'Title', '', 'For example “Search check, March 2027”.');
+      if (!t) return;
+      try {
+        const r = await inqApi('POST', '/api/planner', '', { kind: 'note', data: { title: t, text: '' } });
+        plan.items.push(r.item);
+        drawNotes();
+      } catch (e) { toast(e.message, { bad: true }); }
+    };
+    function noteCard(it) {
+      const box = h('textarea.grow', { rows: 6, value: it.data.text || '' });
+      const btn = h('button.btn.sm', { type: 'button', disabled: true }, 'Save note');
+      box.addEventListener('input', () => { btn.disabled = box.value === (it.data.text || ''); autoGrow(box); });
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const r = await inqApi('PATCH', '/api/planner', '', { id: it.id, version: it.version, data: Object.assign({}, it.data, { text: box.value }) });
+          Object.assign(it, r.item);
+          toast('Note saved');
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message, { bad: true });
+          if (e.conflict) { try { await loadPlanner(); drawNotes(); growAll(notesBox); } catch (e2) { /* keep what is shown */ } }
+        }
+      });
+      const del = async () => {
+        if (!await confirmBox('Delete this note?', '“' + (it.data.title || 'This note') + '” is removed for good.', 'Delete', true)) return;
+        try {
+          await inqApi('DELETE', '/api/planner', '?id=' + it.id);
+          plan.items = plan.items.filter(x => x !== it);
+          drawNotes();
+        } catch (e) { toast(e.message, { bad: true }); }
+      };
+      return h('section.card.pl-note', h('div.card-head', h('h2', it.data.title || 'Note'),
+        h('p.card-help', it.updated_by ? 'Last changed by ' + it.updated_by + (it.updated ? ' · ' + whenText(it.updated) : '') : '')),
+      box, h('p.inq-note-bar', btn, ' ', h('button.btn.danger-text.sm', { type: 'button', onclick: del }, 'Delete')));
+    }
+    drawNotes();
+
+    const GUIDE = [
+      ['Main kind', 'ONE of the trip words. What the tour is mainly about.'],
+      ['Shortest / longest days', 'How short or long the team could make it, so the search can honestly say “fits your week”.'],
+      ['Weather by month', 'From the places on the route: best, mixed or rainy each month.'],
+      ['Good for', 'Couples, families with kids (and the youngest age), solo, friends.'],
+      ['Route', 'The overnight place for each day, written by the team.'],
+      ['Day trips', 'Where you pick up from, and how many hours.'],
+      ['3 highlights', 'Three short lines in your words: the reasons a tour fits.'],
+      ['Summary', 'One full sentence, under 25 words.'],
+      ['Photo', 'One wide photo, at least 1600 px across.'],
+    ];
+    planPage('reference', 'Where the planned months and priorities come from.',
+      h('section.card', h('div.card-head', h('h2', 'Weather by month'),
+        h('p.card-help', 'From the Best time to visit page. Change it there and it changes here too.')), weather,
+      events.length ? h('details.pl-events', h('summary', 'What’s on each month'), h('dl', events.map((e, i) => [h('dt', MON[i]), h('dd', e)]))) : null),
+      h('section.card', h('div.card-head', h('h2', 'What each tour needs'),
+        h('p.card-help', 'So the tour search can match it well.')),
+      h('dl.pl-guide', GUIDE.map(([k, v]) => [h('dt', k), h('dd', v)]))),
+      h('h2.pl-notes-title', 'Notes'), notesBox);
+    growAll(main);
+  }
+
   function notFound() {
     main.replaceChildren(page(null, 'Not found', 'That page of the admin panel does not exist.', h('a.btn', { href: '#/' }, 'Back to the start')));
   }
@@ -2233,8 +2664,8 @@
     });
     window.scrollTo(0, 0);
     const [a, b, c] = parts;
-    // editing the website isn't connected yet (no GitHub key in Cloudflare): Inquiries and Team still work
-    if (S.siteError && a !== 'inquiries' && a !== 'team') {
+    // editing the website isn't connected yet (no GitHub key in Cloudflare): Inquiries, Team and Planner still work
+    if (S.siteError && a !== 'inquiries' && a !== 'team' && a !== 'planner') {
       return main.replaceChildren(page('Website', 'Editing the website isn’t connected yet', null,
         h('div.note', S.siteError, ' Until then, Inquiries and Team work as usual.'),
         h('p', h('a.btn', { href: '#/inquiries' }, icon('mail'), 'Inquiries'), ' ', h('a.btn', { href: '#/team' }, icon('user'), 'Team'))));
@@ -2243,6 +2674,7 @@
     if (a === 'photos') return viewPhotos(b);
     if (a === 'inquiries') return viewInquiries(b).catch(showError);
     if (a === 'team') return viewTeam().catch(showError);
+    if (a === 'planner') return viewPlanner(b, c).catch(showError);
     if (a === 'c' && c) return viewDoc(b, c).catch(showError);
     if (a === 'c') return viewCollection(b).catch(showError);
     if (a === 'list') return viewList(b).catch(showError);

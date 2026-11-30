@@ -8,11 +8,15 @@ description: "The best time to visit Sri Lanka, month by month: where it is sunn
 # Each region:  name | places | best months | mixed months | districts on the map
 #   (every other month counts as rainy). Months can be single ("Jul") or ranges ("Dec-Apr"), separated by commas.
 #   Every one of Sri Lanka's 25 districts should be in exactly one region; the build warns if one is missing.
+#   The sunny, mixed and rainy months now come from real rain records: content/data/weather-thirds.json (20 years
+#   of rain in every district, early, mid and late in each month; tools/weather_data.py makes it). The months typed
+#   here were copied from those records (2026-11-30) and are only used if that file is missing; the build says so
+#   when they no longer match.
 weather_regions:
-  - "South & west | Galle · Mirissa · Bentota | Dec-Apr | Jul-Sep, Nov | Colombo, Gampaha, Kalutara, Galle, Matara, Hambantota, Ratnapura, Kegalle"
-  - "Hill country | Kandy · Ella · Nuwara Eliya | Jan-Mar | Apr-Sep, Dec | Kandy, Nuwara Eliya, Badulla"
-  - "Cultural Triangle | Sigiriya · Anuradhapura · Polonnaruwa | Feb-Sep | Jan, Oct | Anuradhapura, Polonnaruwa, Matale, Kurunegala, Puttalam"
-  - "North & east | Trincomalee · Arugam Bay · Jaffna | Apr-Sep | Feb-Mar, Oct | Jaffna, Kilinochchi, Mullaitivu, Mannar, Vavuniya, Trincomalee, Batticaloa, Ampara, Monaragala"
+  - "South & west | Galle · Mirissa · Bentota | Jan-Mar | Apr, Jun-Aug, Dec | Colombo, Gampaha, Kalutara, Galle, Matara, Hambantota, Ratnapura, Kegalle"
+  - "Hill country | Kandy · Ella · Nuwara Eliya | Jan-Mar, Jul-Aug | Apr-Jun, Sep, Dec | Kandy, Nuwara Eliya, Badulla"
+  - "Cultural Triangle | Sigiriya · Anuradhapura · Polonnaruwa | Jan-Mar, Jun-Sep | Apr-May, Dec | Anuradhapura, Polonnaruwa, Matale, Kurunegala, Puttalam"
+  - "North & east | Trincomalee · Arugam Bay · Jaffna | Jan-Sep | Oct | Jaffna, Kilinochchi, Mullaitivu, Mannar, Vavuniya, Trincomalee, Batticaloa, Ampara, Monaragala"
 # What is on each month, January first (12 lines)
 weather_events:
   - "Whale season off Mirissa · Adam’s Peak climbing season"
@@ -44,7 +48,7 @@ Sri Lanka has two monsoons, and they arrive at different times of year. From May
 
 ## Sri Lanka, month by month {#months}
 
-The four weather regions across the year: gold is the best weather, sand is mixed and blue is the rainy season. Pick a month to see where to go, what’s on and the tours at their best.
+The four weather regions across the year: gold is the best weather, sand is mixed and blue is the rainy season. It is worked out from 20 years of real rain records for every district. Pick a month to see where to go, what’s on and the tours at their best.
 
 {{month-guide}}
 :::

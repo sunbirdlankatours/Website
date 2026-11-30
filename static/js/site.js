@@ -3,6 +3,65 @@
   "use strict";
   var d = document, body = d.body;
 
+  // ---- the path (Back and ×). Every page is a point on the visitor's path, and so is every section they jump to
+  // with a link (Day by day, Day 4, the reviews) and everything that opens over the page: the phone menu, the chat
+  // on phones, the month question, a place's card on the map, the trip letter, the tour list after "Show my tours".
+  // Back always goes one point back, to the very spot they were at; a × does the same as Back. Scrolling, filters
+  // and the steps inside the letter are not points (Back would take 20 presses to leave a page).
+  // A cover adds its point when it opens (open); Back closes it (its shut, which may refuse while a letter is being
+  // sent); its own ×, Escape or a tap beside it closes it and steps back off its point (close). Going to another
+  // page, or to a section, while a cover is open takes the cover's place in the path (location.replace), so Back
+  // from there lands on the page as it was under the cover, not on the cover.
+  var path = (function () {
+    var cur = null;   // the open cover: { name, shut }
+    window.addEventListener("popstate", function (e) {
+      if (!cur || (e.state && e.state.sbCover === cur.name)) return;
+      var c = cur;
+      cur = null;
+      if (c.shut() === false) {   // it can't close just now: its point goes back
+        try { history.pushState({ sbCover: c.name }, ""); cur = c; } catch (err) { /* stays open anyway */ }
+      }
+    });
+    // a link followed while a cover is open (the page change circle goes through go() instead)
+    window.addEventListener("click", function (e) {
+      if (!cur || e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target.closest ? e.target.closest("a[href]") : null, url;
+      if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+      try { url = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
+      if (!/^https?:$/.test(url.protocol)) return;
+      e.preventDefault();
+      var c = cur;
+      cur = null;
+      c.shut(true);
+      location.replace(url.href);
+    });
+    return {
+      // a cover has opened (one opened over another takes the other's point)
+      open: function (name, shut) {
+        if (cur && cur.name === name) { cur.shut = shut; return; }
+        if (cur) {
+          var c = cur;
+          cur = { name: name, shut: shut };
+          c.shut(true);
+          try { history.replaceState({ sbCover: name }, ""); } catch (err) { /* keeps the old one's point */ }
+          return;
+        }
+        try { history.pushState({ sbCover: name }, ""); cur = { name: name, shut: shut }; } catch (err) { cur = null; }
+      },
+      // the cover was closed by its own ×, Escape or a tap beside it: step back off its point
+      close: function (name) {
+        if (!cur || cur.name !== name) return;
+        cur = null;
+        history.back();
+      },
+      // to another page: in place of the open cover's point, if there is one
+      go: function (href) {
+        if (cur) { var c = cur; cur = null; c.shut(true); window.location.replace(href); }
+        else window.location.href = href;
+      }
+    };
+  })();
+
   // ---- photos fade in as they arrive instead of popping in. Only photos still on their way when the page starts
   // get this: lazy ones and those waiting for a data-src (menu sheets, slides). A photo that is already there shows
   // at once, and the big first-screen photos are left alone (the page transition waits for those itself). A photo
@@ -18,6 +77,7 @@
       var show = function () {
         if (shown) return;
         shown = true;
+        if (!img.classList.contains("img-wait")) return;   // already let through (a moment box an answer flew into): no fade
         img.classList.remove("img-wait");
         img.classList.add("img-in");
         setTimeout(function () { img.classList.remove("img-in"); }, 900);
@@ -40,9 +100,15 @@
   var toggle = d.querySelector(".nav-toggle"), nav = d.getElementById("nav"), siteHdr = d.querySelector(".site-header");
   var sheetClose = function () {}, sheetHush = function () {};
   if (toggle) {
+    // (a point on the path while it is open: Back closes it, and the menu button closing it steps back off it)
+    var navShut = function () {
+      body.classList.remove("nav-open");
+      toggle.setAttribute("aria-expanded", "false");
+    };
     toggle.addEventListener("click", function () {
       var open = body.classList.toggle("nav-open");
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) path.open("nav", navShut); else path.close("nav");
     });
   }
   d.querySelectorAll(".sub-toggle").forEach(function (btn) {
@@ -72,16 +138,63 @@
       }
     });
   }
-  // the language button shows the chosen language's code (GTranslate keeps the choice in its "googtrans" cookie)
+  // the language button shows the chosen language's code (GTranslate keeps the choice in its "googtrans" cookie).
+  // A click opens our own list (build.py lang_menu); a language picked there is handed to GTranslate's hidden list,
+  // which does the translating. Esc, a click elsewhere or a pick closes it; the arrow keys move along it.
   var langCode = d.querySelector(".lang-code");
-  if (langCode) {
-    var setLang = function (code) { if (code) langCode.textContent = code.split("-")[0].toUpperCase(); };
+  if (langCode) (function () {
+    var lang = langCode.closest(".lang"), btn = lang.querySelector(".lang-btn"), menu = lang.querySelector(".lang-menu");
+    var opts = menu ? [].slice.call(menu.querySelectorAll(".lang-o")) : [];
+    var setLang = function (code) {
+      code = code || "en";
+      langCode.textContent = code.split("-")[0].toUpperCase();
+      opts.forEach(function (o) { o.setAttribute("aria-current", o.getAttribute("data-l") === code ? "true" : "false"); });
+    };
     var gt = /(?:^|;\s*)googtrans=\/[^/]*\/([^;]+)/.exec(d.cookie);
     setLang(gt && decodeURIComponent(gt[1]));
-    langCode.parentNode.addEventListener("change", function (e) { setLang((e.target.value || "").split("|")[1]); });
-  }
+    lang.addEventListener("change", function (e) { setLang((e.target.value || "").split("|")[1]); });
+    if (!btn || !opts.length) return;
+    btn.hidden = false;
+    lang.classList.add("own");
+    var shut = function (back) {
+      if (!lang.classList.contains("open")) return;
+      lang.classList.remove("open");
+      btn.setAttribute("aria-expanded", "false");
+      if (back) btn.focus();
+    };
+    var langY = 0;
+    btn.addEventListener("click", function () {
+      var on = !lang.classList.contains("open");
+      langY = window.scrollY;
+      lang.classList.toggle("open", on);
+      btn.setAttribute("aria-expanded", on ? "true" : "false");
+      if (on) (menu.querySelector('.lang-o[aria-current="true"]') || opts[0]).focus({ preventScroll: true });
+    });
+    opts.forEach(function (o, k) {
+      o.addEventListener("click", function () {
+        var code = o.getAttribute("data-l"), sel = lang.querySelector(".gtranslate_wrapper select");
+        shut(true);
+        if (sel) {
+          sel.value = "en|" + code;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (typeof window.doGTranslate === "function") {
+          window.doGTranslate("en|" + code);
+          setLang(code);
+        }
+      });
+      o.addEventListener("keydown", function (e) {
+        var to = e.key === "ArrowDown" ? k + 1 : e.key === "ArrowUp" ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? opts.length - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        opts[(to + opts.length) % opts.length].focus();
+      });
+    });
+    d.addEventListener("keydown", function (e) { if (e.key === "Escape") shut(lang.contains(d.activeElement)); });
+    d.addEventListener("click", function (e) { if (!lang.contains(e.target)) shut(false); });
+    window.addEventListener("scroll", function () { if (Math.abs(window.scrollY - langY) > 24) shut(false); }, { passive: true });
+  })();
   if (siteHdr && nav) (function () {
-    var wide = window.matchMedia("(min-width: 901px)"), canHover = window.matchMedia("(hover: hover)");
+    var wide = window.matchMedia("(min-width: 1050px)"), canHover = window.matchMedia("(hover: hover)");
     var words = [].slice.call(nav.querySelectorAll(":scope > ul > li"));
     var here = nav.querySelector(":scope > ul > li.here");
     var bg = siteHdr.querySelector(".mega-bg"), ink = siteHdr.querySelector(".nav-ink"), scrim = d.querySelector(".mega-scrim");
@@ -296,6 +409,25 @@
     // the line rests under this page's section once the fonts have given the words their real widths
     if (d.fonts && d.fonts.ready) d.fonts.ready.then(fit); else fit();
   })();
+
+  // ---- the Tours sheet's question (build.py menu_ask): pointing at an answer tries it in the sentence ("We’re a
+  // couple", "I’m on my own"); clicking it opens the tour finder with it filled in
+  d.querySelectorAll(".mp-ask").forEach(function (box) {
+    var me = box.querySelector(".mp-ask-me"), b = box.querySelector(".mp-ask-b");
+    if (!me || !b) return;
+    var asked = b.textContent;
+    var put = function (a) {
+      me.textContent = a && a.getAttribute("data-who") === "0" ? "I’m" : "We’re";
+      b.textContent = a ? a.textContent : asked;
+      b.classList.toggle("on", !!a);
+    };
+    box.querySelectorAll(".mp-ask-a").forEach(function (a) {
+      a.addEventListener("mouseenter", function () { put(a); });
+      a.addEventListener("focus", function () { put(a); });
+      a.addEventListener("mouseleave", function () { put(null); });
+      a.addEventListener("blur", function () { put(null); });
+    });
+  });
 
   // ---- home hero: a short looping film over the photo (build.py home_hero). The photo shows first and the
   // film fades in over it once it is really playing. It is not loaded at all for people who have turned motion
@@ -549,6 +681,7 @@
     };
     days.forEach(function (day) {
       day.querySelector("summary").addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest("a[href]")) return;   // the place's name in the heading: its page
         e.preventDefault();
         setOpen(day, !day.open || day.classList.contains("closing"));
       });
@@ -569,8 +702,12 @@
       return true;
     };
     dbd.addEventListener("click", function (e) {
-      var a = e.target.closest('a[href^="#day-"]');
-      if (a && goTo(a.getAttribute("href").slice(1), true)) { e.preventDefault(); history.replaceState(null, "", a.getAttribute("href")); }
+      var a = e.target.closest('a[href^="#day-"]'), id = a && a.getAttribute("href").slice(1), day = id && d.getElementById(id);
+      if (!day || days.indexOf(day) < 0) return;
+      e.preventDefault();
+      // a point on the path (Back goes back up to where the link was); the same day again adds none
+      if (location.hash !== "#" + id) { try { history.pushState(null, "", "#" + id); } catch (err) { /* still opens it */ } }
+      goTo(id, true);
     });
     if (/^#day-/.test(location.hash)) goTo(location.hash.slice(1), false);
 
@@ -792,6 +929,8 @@
       var pin = byPin[slug], card = cards[slug];
       if (!pin || !card) return;
       if (chosen) { chosen.classList.remove("chosen"); cards[slugOf(chosen)].classList.remove("on"); }
+      // a place's card is a point on the path (another place chosen from it isn't a new one): Back closes it
+      else path.open("place", function () { unchoose(); });
       chosen = pin;
       pin.classList.add("chosen");
       card.classList.remove("on");
@@ -829,7 +968,7 @@
       if (!pin) return;
       if (pin === chosen) {   // the chosen place again: open its page (on phones its sheet is already open)
         if (phone.matches) e.preventDefault();
-        else if (!e.target.closest(".pm-pin")) location.href = pin.getAttribute("href");
+        else if (!e.target.closest(".pm-pin")) path.go(pin.getAttribute("href"));
         return;
       }
       e.preventDefault();
@@ -853,10 +992,11 @@
     box.querySelectorAll(".pm-back").forEach(function (b) {
       b.addEventListener("click", function () {
         var pin = unchoose();
+        if (pin) path.close("place");
         if (pin && !phone.matches) pin.focus({ preventScroll: true });
       });
     });
-    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && chosen) unchoose(); });
+    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && chosen) { unchoose(); path.close("place"); } });
     // a phone's sheet closes once the map has scrolled away
     if ("IntersectionObserver" in window) new IntersectionObserver(function (list) {
       if (phone.matches && !list[0].isIntersecting) unchoose();
@@ -951,7 +1091,7 @@
     void o.offsetWidth;   // start as a faint dot where you clicked, then grow
     o.classList.add("go");
     // move on once the circle has filled the screen and the words have settled (site.css .pt-disc, .pt-word)
-    setTimeout(function () { window.location.href = href; }, kind === "nav" ? 800 : 1000);
+    setTimeout(function () { path.go(href); }, kind === "nav" ? 800 : 1000);
   };
   // "Want it all?" (to the tour finder on /tours/): the circle carries the sentence "I want a trip full of everything you love."
   var openMix = function (e, link, leadText) {
@@ -1053,7 +1193,7 @@
     body.appendChild(o);
     void o.offsetWidth;   // start from the photo's place on the page, then open out
     o.classList.add("go");
-    setTimeout(function () { window.location.href = href; }, 820);
+    setTimeout(function () { path.go(href); }, 820);
   };
 
   // ---- tour categories as an editorial index (build.py category_index: the top of /tours/ and "Other tour
@@ -1483,6 +1623,116 @@
     commit();
   });
 
+  // ---- the when-slider: the year in 36 thirds of a month, a light blue handle, a label over it ("Late December")
+  // and a small mark for each third, a taller one where each month starts. Dragging it gives a light step at each
+  // third and a fuller one at each new month, only ever while it is being moved, and none of it asks permission:
+  // - phones and tablets (a finger is the main pointer): a buzz, and no sound. Android buzzes through the browser's
+  //   vibration. An iPhone can't be buzzed by a web page, but Safari (iOS 18 on) gives a light tap when an on/off
+  //   switch is flipped, so the slider flips a hidden one. Where neither works (older iPhones, iPads): silent.
+  // - computers (a mouse or trackpad, touch-screen laptops too): a soft click, made in the browser (no sound file).
+  // Used on /tours/ (the sentence's "when?" and the planner's "When"), in the trip letter and on the tour category
+  // pages. Its value is month * 3 + third; months: the twelve month names; onSet(v) when it is let go, onMove(v)
+  // (if given) at each step while it moves.
+  var snd = { ac: null, sw: null }, finger = window.matchMedia("(pointer: coarse)");
+  var buzz = function (strong) {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(strong ? 28 : 12); } catch (err) { /* none */ }
+      return;
+    }
+    try {
+      if (!snd.sw) {
+        snd.sw = d.createElement("label");
+        snd.sw.setAttribute("aria-hidden", "true");
+        snd.sw.style.display = "none";
+        snd.sw.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+        // its clicks stop here, so nothing else on the page takes them for a click of the visitor's
+        snd.sw.addEventListener("click", function (e) { e.stopPropagation(); });
+        body.appendChild(snd.sw);
+      }
+      snd.sw.click();
+    } catch (err) { /* no tap */ }
+  };
+  var tick = function (strong) {
+    if (finger.matches) {
+      buzz(strong);
+      return;
+    }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        snd.ac = snd.ac || new AC();
+        var ac = snd.ac, t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+        o.type = "sine";
+        o.frequency.setValueAtTime(strong ? 640 : 1180, t);
+        g.gain.setValueAtTime(strong ? .07 : .035, t);
+        g.gain.exponentialRampToValueAtTime(.0001, t + (strong ? .07 : .035));
+        o.connect(g);
+        g.connect(ac.destination);
+        o.start(t);
+        o.stop(t + .08);
+      }
+    } catch (err) { /* no sound */ }
+  };
+  // today, as a third of its month: where the handle waits before anything is picked
+  var sliderNow = function () { var t = new Date(); return t.getMonth() * 3 + (t.getDate() <= 10 ? 0 : t.getDate() <= 20 ? 1 : 2); };
+  var whenSlider = function (host, months, onSet, onMove) {
+    var partName = function (v) { return ["Early", "Mid", "Late"][v % 3] + " " + months[Math.floor(v / 3)]; };
+    var marks = "", names = "";
+    for (var i = 0; i < 36; i++) marks += '<i class="sl-tk' + (i % 3 ? "" : " m") + '" style="left:' + ((i + .5) / 36 * 100).toFixed(3) + '%"></i>';
+    months.forEach(function (m) { names += "<span>" + m.slice(0, 3) + "</span>"; });
+    host.innerHTML = '<div class="sl-track"><div class="sl-rail"></div>' + marks + '<div class="sl-tip"></div><div class="sl-th"></div>' +
+      '<input type="range" class="sl-in" min="0" max="35" step="1" aria-label="When you’re travelling"></div>' +
+      '<div class="sl-ms" aria-hidden="true">' + names + "</div>";
+    var input = host.querySelector(".sl-in"), th = host.querySelector(".sl-th"), tip = host.querySelector(".sl-tip");
+    var track = host.querySelector(".sl-track"), last = null;
+    var show = function (v, label) {
+      var p = (v + .5) / 36;
+      th.style.left = (p * 100).toFixed(3) + "%";
+      tip.textContent = label || partName(v);
+      // the label stays inside the slider at either end, but its pointer still sits right over the handle: near an
+      // end it slides along the label towards that side, and the label's bottom corner there tightens, so the
+      // pointer grows out of the corner like a speech bubble's
+      var W = track.offsetWidth, w = tip.offsetWidth, x = p * W;
+      if (W && w) {
+        var c = Math.max(w / 2, Math.min(W - w / 2, x)), ax = Math.max(9, Math.min(w - 9, x - c + w / 2));
+        var corner = function (d) { return Math.max(4, Math.min(14, d - 9)).toFixed(1) + "px"; };
+        tip.style.left = c.toFixed(1) + "px";
+        tip.style.setProperty("--ax", ax.toFixed(1) + "px");
+        tip.style.borderBottomLeftRadius = corner(ax);
+        tip.style.borderBottomRightRadius = corner(w - ax);
+      } else {
+        tip.style.left = (p * 100).toFixed(3) + "%";
+        tip.style.removeProperty("--ax");
+        tip.style.borderBottomLeftRadius = tip.style.borderBottomRightRadius = "";
+      }
+      input.setAttribute("aria-valuetext", partName(v));
+    };
+    input.addEventListener("input", function () {
+      var v = +input.value;
+      if (last !== null && v !== last) tick(Math.floor(v / 3) !== Math.floor(last / 3));
+      last = v;
+      host.classList.remove("none");
+      show(v);
+      if (onMove) onMove(v);
+    });
+    input.addEventListener("change", function () { onSet(+input.value); });
+    var api = {
+      tip: tip,
+      // v: the value, or null for no answer yet (the handle waits at today, hollow, and asks to be moved)
+      set: function (v) {
+        var none = v === null || v === undefined;
+        host.classList.toggle("none", none);
+        if (none) v = sliderNow();
+        input.value = v;
+        last = v;
+        show(v, none ? "Drag to your dates" : "");
+      },
+      wait: function (on) { host.classList.toggle("wait", on); },
+      redraw: function () { show(+input.value, host.classList.contains("none") ? "Drag to your dates" : ""); }
+    };
+    return api;
+  };
+
   // ---- weather: "When are you travelling?" on tour category pages, and the monsoon dial (best time to visit).
   // The facts come with the page (the #sb-weather JSON, written by build.py from best-time-to-visit.md and each
   // tour's best_months / mixed_months). The month a visitor picks is remembered for the rest of the visit
@@ -1498,55 +1748,82 @@
   var escHtml = function (s) {
     return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
   };
-  var sunniest = function (m) {
-    return wx.regions.filter(function (r) { return r[2][m] === "G"; }).map(function (r) { return r[0]; });
+  // the regions sunny in month m, or with p (0 early, 1 mid, 2 late) in that part of it
+  var sunniest = function (m, p) {
+    return wx.regions.filter(function (r) { return (p >= 0 && r[3] ? r[3][m * 3 + p] : r[2][m]) === "G"; }).map(function (r) { return r[0]; });
   };
 
-  // category pages: the season strip (build.py month_bar) sorts the tours (best months first), tags each card, and
-  // sends the yellow sun gliding to the month picked
+  // early, mid or late in the month kept above: kept with the tour finder's answers, so /tours/ and the trip letter
+  // say "late May" too
+  var getPart = function () {
+    try { var t = JSON.parse(sessionStorage.getItem("sbTfS") || "null"); return t && t.part >= 0 && t.part <= 2 ? t.part : -1; } catch (err) { return -1; }
+  };
+  var setPart = function (p) {
+    try {
+      var t = JSON.parse(sessionStorage.getItem("sbTfS") || "null") || {};
+      t.part = p;
+      sessionStorage.setItem("sbTfS", JSON.stringify(t));
+    } catch (err) { /* not kept */ }
+  };
+  var THIRD = ["Early", "Mid", "Late"];
+
+  // "late May": month m, and with p (0-2) which part of it
+  var whenOf = function (m, p) { return (p >= 0 ? THIRD[p].toLowerCase() + " " : "") + wx.months[m]; };
+  // how a tour card does in month m (or with p, that part of it): the weather along its route (build.py tour_wx)
+  var cardWx = function (c, m, p) {
+    var s = c.getAttribute(p >= 0 ? "data-wx" : "data-wxm");
+    return s ? s.charAt(p >= 0 ? m * 3 + p : m) : "";
+  };
+
+  // category pages: the when-slider (build.py month_bar) sorts the tours (sunniest route first) and tags each card
   var bar = d.querySelector(".month-bar"), grid = bar && d.querySelector(bar.getAttribute("data-grid"));
   if (bar && grid && wx) {
-    var cards = [].slice.call(grid.children), mbBtns = [].slice.call(bar.querySelectorAll(".mb-m, .mb-any"));
-    var note = bar.querySelector(".mb-note"), noteDefault = note.textContent, strip = bar.querySelector(".mb-strip");
-    var nTours = +bar.getAttribute("data-n") || 0;
+    var cards = [].slice.call(grid.children), anyMonth = bar.querySelector(".mb-any");
+    var note = bar.querySelector(".mb-note"), noteDefault = note.textContent, mbSl = null;
+    var nTours = +bar.getAttribute("data-n") || 0, mbG = (bar.getAttribute("data-g") || "").split(",").map(Number);
+    var mbG3 = (bar.getAttribute("data-g3") || "").split(",").map(Number);
     var RANK = { G: 0, M: 1, R: 2 }, TAG = { G: "Great in ", M: "Mixed in ", R: "Off-season in " };
-    // how many of these tours are at their best in month m, in words
-    var bestLine = function (m) {
-      var cell = strip && strip.querySelector('.mb-m[data-m="' + m + '"]'), g = cell ? +cell.getAttribute("data-g") : 0;
-      if (!nTours) return "Tours that suit " + wx.months[m] + " come first.";
+    // how many of these tours are at their best in month m (with p, that part of it), in words
+    var bestLine = function (m, p) {
+      var g = (p >= 0 ? mbG3[m * 3 + p] : mbG[m]) || 0;
+      if (!nTours) return "Tours that suit " + whenOf(m, p) + " come first.";
       if (!g) return "None of these tours is at its best then, so the ones with mixed weather come first.";
       if (g === nTours) return nTours === 1 ? "This tour is at its best then." : "All " + nTours + " of these tours are at their best then.";
       return g + " of these " + nTours + " tours " + (g === 1 ? "is at its best then, and it comes" : "are at their best then, and they come") + " first.";
     };
-    var apply = function (m) {
-      mbBtns.forEach(function (b) { b.setAttribute("aria-pressed", +b.getAttribute("data-m") === m ? "true" : "false"); });
-      if (strip) {
-        if (m >= 0) strip.style.setProperty("--m", m);
-        strip.classList.toggle("has-m", m >= 0);
-      }
-      var order = cards.slice(), rank = function (c) { return RANK[(c.getAttribute("data-season") || "MMMMMMMMMMMM")[m]]; };
+    // m: the month (-1 any), in the part of it kept (getPart: early, mid, late, or -1 for the month as a whole); the
+    // slider follows (to its middle third unless a part was kept), unless it moved itself
+    var apply = function (m, fromSlider) {
+      var p = m >= 0 ? getPart() : -1;
+      if (anyMonth) anyMonth.setAttribute("aria-pressed", m < 0 ? "true" : "false");
+      if (mbSl && !fromSlider) mbSl.set(m >= 0 ? m * 3 + (p >= 0 ? p : 1) : null);
+      var order = cards.slice(), rank = function (c) { return RANK[cardWx(c, m, p) || "M"]; };
       if (m >= 0) order.sort(function (a, b) { return rank(a) - rank(b) || cards.indexOf(a) - cards.indexOf(b); });
       order.forEach(function (c) {
         grid.appendChild(c);
-        var s = c.getAttribute("data-season"), tag = c.querySelector(".season-chip"), img = c.querySelector(".card-img");
-        if (m < 0 || !s || !img) {
+        var s = m >= 0 ? cardWx(c, m, p) : "", tag = c.querySelector(".season-chip"), img = c.querySelector(".card-img");
+        if (!s || !img) {
           if (tag) tag.remove();
           c.classList.remove("is-off");
           return;
         }
         if (!tag) { tag = d.createElement("span"); img.appendChild(tag); }
-        tag.className = "season-chip " + s[m];
-        tag.textContent = TAG[s[m]] + wx.months[m].slice(0, 3);
-        c.classList.toggle("is-off", s[m] === "R");
+        tag.className = "season-chip " + s;
+        tag.textContent = TAG[s] + (p >= 0 ? THIRD[p].toLowerCase() + " " : "") + wx.months[m].slice(0, 3);
+        c.classList.toggle("is-off", s === "R");
       });
       if (m < 0) { note.textContent = noteDefault; return; }
-      var sun = sunniest(m), month = wx.months[m];
-      note.textContent = (sun.length ? "Sunniest in " + month + ": " + sun.join(" and ") + "." : "In " + month + ", showers are likely almost everywhere.") +
-        " " + bestLine(m);
+      var sun = sunniest(m, p), when = whenOf(m, p);
+      note.textContent = (sun.length ? "Sunniest in " + when + ": " + sun.join(" and ") + "." : "In " + when + ", showers are likely almost everywhere.") +
+        " " + bestLine(m, p);
     };
-    mbBtns.forEach(function (b) {
-      b.addEventListener("click", function () { var m = +b.getAttribute("data-m"); setMonth(m); apply(m); });
-    });
+    var slHostBar = bar.querySelector(".mb-when .sl");
+    if (slHostBar) {
+      mbSl = whenSlider(slHostBar, wx.months, function (v) { setMonth(Math.floor(v / 3)); setPart(v % 3); apply(Math.floor(v / 3), true); });
+      mbSl.set(null);
+      window.addEventListener("resize", function () { mbSl.redraw(); });
+    }
+    if (anyMonth) anyMonth.addEventListener("click", function () { setMonth(-1); setPart(-1); apply(-1); });
     var known = getMonth();
     if (known !== null) apply(known);
 
@@ -1562,66 +1839,80 @@
       var onKey = function (e) {
         if (e.key === "Escape") { setMonth(-1); closeAsk(); return; }
         if (e.key !== "Tab") return;   // keep the keyboard inside the question while it is open
-        var f = [].slice.call(ask.querySelectorAll("button")), i = f.indexOf(d.activeElement);
+        var f = [].slice.call(ask.querySelectorAll("input, button:not([hidden])")), i = f.indexOf(d.activeElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
         else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
       };
-      var closeAsk = function () {
+      // (a point on the path while it is open: Back skips it like "Skip"; its own buttons step back off it)
+      var closeAsk = function (byBack) {
         ask.classList.remove("show");
         d.documentElement.classList.remove("ma-open");
         d.removeEventListener("keydown", onKey);
         setTimeout(function () { ask.hidden = true; }, 600);
+        if (!byBack) path.close("month");
       };
-      // pointing at a month fills in the line under the row: how many of these tours are at their best then, and
-      // where on the island is sunniest. Picking one lights it up white for a moment before the question lifts away.
-      var say = ask.querySelector(".ma-say"), sayDefault = say ? say.innerHTML : "", nAsk = +ask.getAttribute("data-n") || 0;
-      var sayFor = function (b) {
-        var m = +b.getAttribute("data-m"), g = +b.getAttribute("data-g"), sun = sunniest(m), dot = "<i>·</i>";
+      // the month is the when-slider, in white over the photo. While it moves, the line under it says how many of
+      // these tours are at their best then and where on the island is sunniest; once it has a month, "Show my
+      // tours" sorts the tours for it and the question lifts away.
+      var say = ask.querySelector(".ma-say"), goBtn = ask.querySelector(".ma-go"), nAsk = +ask.getAttribute("data-n") || 0;
+      var gAsk = (ask.getAttribute("data-g3") || "").split(",").map(Number), askV = null;
+      var sayFor = function (v) {
+        var m = Math.floor(v / 3), g = gAsk[v] || 0, sun = sunniest(m, v % 3), dot = "<i>·</i>";
         var best = !nAsk ? "" : g === nAsk ? (nAsk === 1 ? "This tour is at its best" : "All " + nAsk + " tours at their best")
           : g ? g + " of " + nAsk + " tours at their best" : "None of these tours at its best";
-        return "<b>" + escHtml(wx.months[m]) + "</b>" + (best ? dot + best : "") +
+        return "<b>" + escHtml(THIRD[v % 3] + " " + wx.months[m]) + "</b>" + (best ? dot + best : "") +
           (sun.length ? dot + "Sunniest: " + sun.map(escHtml).join(", ") : dot + "Showers almost everywhere");
       };
-      var picked = false;
-      [].forEach.call(ask.querySelectorAll(".ma-m"), function (b) {
-        var show = function () { if (say && !picked) say.innerHTML = sayFor(b); };
-        b.addEventListener("mouseenter", show);
-        b.addEventListener("focus", show);
-        b.addEventListener("click", function () {
-          if (picked) return;
-          picked = true;
-          var m = +b.getAttribute("data-m");
-          if (say) say.innerHTML = sayFor(b);
-          b.classList.add("picked");
-          setMonth(m); apply(m);
-          setTimeout(closeAsk, 420);
-        });
+      var askMove = function (v) {
+        askV = v;
+        if (say) say.innerHTML = sayFor(v);
+        if (goBtn) goBtn.hidden = false;
+      };
+      var askHost = ask.querySelector(".ma-when .sl"), askSl = null;
+      if (askHost) {
+        askSl = whenSlider(askHost, wx.months, askMove, askMove);
+        askSl.set(null);
+        window.addEventListener("resize", function () { if (!ask.hidden) askSl.redraw(); });
+      }
+      if (goBtn) goBtn.addEventListener("click", function () {
+        if (askV === null) return;
+        var m = Math.floor(askV / 3);
+        setMonth(m);
+        setPart(askV % 3);
+        apply(m);
+        closeAsk();
       });
-      var row = ask.querySelector(".ma-months");
-      if (row && say) row.addEventListener("mouseleave", function () { if (!picked) say.innerHTML = sayDefault; });
-      ask.querySelector(".ma-skip").addEventListener("click", function () { setMonth(-1); closeAsk(); });
+      ask.querySelector(".ma-skip").addEventListener("click", function () { setMonth(-1); setPart(-1); closeAsk(); });
       if (known === null && fromSite) {
         ask.hidden = false;
         ask.setAttribute("tabindex", "-1");
         d.documentElement.classList.add("ma-open");
+        path.open("month", function () { setMonth(-1); setPart(-1); closeAsk(true); });
         void ask.offsetWidth;
         ask.classList.add("show");
         ask.focus({ preventScroll: true });
         d.addEventListener("keydown", onKey);
+        if (askSl) requestAnimationFrame(function () { askSl.redraw(); });   // (now that it has its width)
       }
     }
   }
 
-  // the monsoon map: Sri Lanka's districts inside a ring of the twelve months. Choosing a month sends the small sun
-  // round the ring, colours every district sunny / mixed / rainy, lets rain fall over the rainy ones only, and
-  // updates the panel beside it. It opens on the month the visitor picked (if any), otherwise on this month.
-  // On the home page, scrolling over the map turns the months (see below).
+  // the monsoon map: Sri Lanka's districts inside a ring of the twelve months, each month's slice cut in three
+  // (early, mid, late). Choosing a part of a month sends the small sun round the ring to it, colours every district
+  // sunny / mixed / rainy then (from its own rain records), lets rain fall over the rainy ones only, and updates the
+  // panel beside it. It opens on the part of a month the visitor picked (if any), otherwise on today.
+  // Choosing: a month's name (the part stays), the Early · Mid · Late switch under the month's name, dragging the
+  // sun round the ring (with a mouse, anywhere on the ring), tapping the ring, the arrow keys, and on the home page
+  // the scroll wheel (see below).
   var dial = d.querySelector("[data-dial]");
   if (dial && wx) {
     var dBtns = [].slice.call(dial.querySelectorAll(".dial-m")), sunEl = dial.querySelector(".dial-sun");
     var dName = dial.querySelector(".dial-name"), dSum = dial.querySelector(".dial-sum"), detail = dial.querySelector(".dial-detail");
     var dists = [].slice.call(dial.querySelectorAll(".dm-d")), rainClip = dial.querySelector("#dm-rain-clip");
-    var ring = dial.querySelector(".dial"), tip = dial.querySelector(".dial-tip");
+    var ring = dial.querySelector(".dial"), tip = dial.querySelector(".dial-tip"), ringEl = dial.querySelector(".dial-ring");
+    var partBox = dial.querySelector(".dial-part"), partBtns = partBox ? [].slice.call(partBox.querySelectorAll("button")) : [];
+    var sunDot = sunEl ? sunEl.querySelector("i") : null;
+    if (partBox) partBox.hidden = false;
     // the raindrops move inside the map's drawing, so the page itself redraws them every frame, wherever the
     // visitor is on the page: they rest while the map is off screen (.dial-rest, site.css)
     if ("IntersectionObserver" in window) {
@@ -1630,28 +1921,42 @@
     }
     var moreA = detail.querySelector(".dial-more"), arrow = moreA && moreA.querySelector("svg") ? moreA.querySelector("svg").outerHTML : "";
     var guideBase = moreA ? moreA.getAttribute("href").split("#")[0] : "";
-    var LBL = { G: "Sunny", M: "Mixed", R: "Rainy" }, LONG = { G: "Sunny", M: "Mixed weather", R: "Rainy" }, now = 0, angle = 0;
-    var statusOf = function (p, m) { var r = p.getAttribute("data-r"); return r === "" ? "M" : wx.regions[+r][2][m]; };
-    var turnTo = function (m) {
-      angle += (((m - now) % 12 + 18) % 12 - 6) * 30;   // the sun takes the short way round
+    var LBL = { G: "Sunny", M: "Mixed", R: "Rainy" }, LONG = { G: "Sunny", M: "Mixed weather", R: "Rainy" };
+    // where the sun is: the month, its part (0 early, 1 mid, 2 late), both as one number (pos: month * 3 + part, 0
+    // early January ... 35 late December), and how far the sun has turned (mid January is straight up)
+    var now = 0, part = 1, pos = 1, angle = 0;
+    // a district's weather in month m, part p: its own rain records (data-c3: 36 letters, early January first)
+    var statusOf = function (el, m, p) {
+      var c3 = el.getAttribute("data-c3"), c = el.getAttribute("data-c");
+      return c3 ? c3.charAt(m * 3 + p) : c ? c.charAt(m) : "M";
+    };
+    var turnTo = function (v) {
+      v = (v % 36 + 36) % 36;
+      angle += ((v - pos) % 36 + 54) % 36 * 10 - 180;   // the sun takes the short way round, 10 degrees a part
+      pos = v;
+      var m = Math.floor(v / 3), p = v % 3;
       now = m;
+      part = p;
       if (sunEl) sunEl.style.transform = "rotate(" + angle + "deg)";
       dBtns.forEach(function (b, i) { b.classList.toggle("on", i === m); b.setAttribute("aria-pressed", i === m ? "true" : "false"); });
+      partBtns.forEach(function (b, k) { b.setAttribute("aria-pressed", k === p ? "true" : "false"); });
       var rainy = [];
-      dists.forEach(function (p) {
-        var s = statusOf(p, m);
-        p.setAttribute("class", "dm-d " + s);
-        if (s === "R") rainy.push('<use href="#' + p.id + '"/>');
+      dists.forEach(function (el) {
+        var s = statusOf(el, m, p);
+        el.setAttribute("class", "dm-d " + s);
+        if (s === "R") rainy.push('<use href="#' + el.id + '"/>');
       });
       if (rainClip) rainClip.innerHTML = rainy.join("");
-      var sun = sunniest(m), month = wx.months[m];
+      var sun = sunniest(m, p), month = wx.months[m];
       dName.textContent = month;
       dSum.textContent = sun.length ? "Sunniest: " + sun.join(", ") : "Showers almost everywhere";
+      // the regions go by this part of the month; what's on and the tours at their best by the whole month
+      var st = function (r) { return r[3] ? r[3].charAt(v) : r[2].charAt(m); };
       var tours = wx.tours.filter(function (t) { return t[2][m] === "G"; }).slice(0, 6);
       detail.innerHTML =
         '<ul class="dial-regions">' + wx.regions.map(function (r) {
           return '<li><span class="dr-name">' + escHtml(r[0]) + "<small>" + escHtml(r[1]) + '</small></span><span class="dr-st ' +
-            r[2][m] + '">' + LBL[r[2][m]] + "</span></li>";
+            st(r) + '">' + LBL[st(r)] + "</span></li>";
         }).join("") + "</ul>" +
         '<p class="dial-k">What’s on</p><p class="dial-on">' + escHtml(wx.events[m]) + "</p>" +
         '<p class="dial-k">Tours at their best</p><p class="dial-tours">' + (tours.length ? tours.map(function (t) {
@@ -1660,12 +1965,12 @@
         '<a class="dial-more" href="' + guideBase + "#" + month.toLowerCase() + '">Read the ' + month + " guide" + arrow + "</a>";
       if (tip) tip.hidden = true;
     };
-    // point at (or tap) a district: its name, province and weather this month
+    // point at (or tap) a district: its name, province and weather in this part of the month
     if (tip && ring) {
       var showTip = function (p, e) {
-        var s = statusOf(p, now), box = ring.getBoundingClientRect();
+        var s = statusOf(p, now, part), box = ring.getBoundingClientRect();
         tip.innerHTML = "<strong>" + escHtml(p.getAttribute("data-name")) + "</strong> · " + escHtml(p.getAttribute("data-prov")) +
-          ' Province<br><span class="' + s + '">' + LONG[s] + " in " + wx.months[now] + "</span>";
+          ' Province<br><span class="' + s + '">' + LONG[s] + " in " + escHtml(whenOf(now, part)) + "</span>";
         tip.style.left = (e.clientX - box.left) + "px";
         tip.style.top = (e.clientY - box.top) + "px";
         tip.hidden = false;
@@ -1676,23 +1981,76 @@
         p.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") tip.hidden = true; });
       });
     }
+    // go to part v of the year (month * 3 + part) and remember it for the rest of the visit, so /tours/, the
+    // category pages and the year planner below follow
+    var choose = function (v) {
+      turnTo(v);
+      setMonth(now);
+      setPart(part);
+      tellMonth(now);
+    };
     dBtns.forEach(function (b, i) {
-      b.addEventListener("click", function () { setMonth(i); turnTo(i); tellMonth(i); });
-      b.addEventListener("keydown", function (e) {   // arrow keys go round the ring
+      b.addEventListener("click", function () { choose(i * 3 + part); });   // (the part of the month stays)
+      b.addEventListener("keydown", function (e) {   // arrow keys go round the ring, a part of a month at a time
         var step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
         if (!step) return;
         e.preventDefault();
-        var n = (i + step + 12) % 12;
-        dBtns[n].focus();
-        setMonth(n);
-        turnTo(n);
-        tellMonth(n);
+        choose(pos + step);
+        dBtns[now].focus();
       });
     });
+    partBtns.forEach(function (b, k) { b.addEventListener("click", function () { choose(now * 3 + k); }); });
+    // the part of the year at a pointer: by its angle round the middle of the ring (mid January straight up, 10
+    // degrees a part). near: -1 unless the pointer is on the ring (within 26px of it).
+    var partAt = function (e, near) {
+      var r = ring.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      if (near && Math.abs(Math.hypot(dx, dy) - (ringEl ? ringEl.offsetWidth / 2 : r.width / 2 - 56)) > 26) return -1;
+      return (Math.round(Math.atan2(dx, -dy) * 18 / Math.PI + 1) % 36 + 36) % 36;
+    };
+    // dragging the sun round the ring (and with a mouse, from anywhere on the ring): it steps a part of a month at a
+    // time, with the when-slider's click (a buzz on phones), a fuller one at each new month
+    var dragId = null, dragged = false;
+    ring.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || dragId !== null) return;
+      if (e.target !== sunDot && (e.pointerType === "touch" || e.target.closest(".dial-m, .dm-d") || partAt(e, true) < 0)) return;
+      e.preventDefault();
+      dragId = e.pointerId;
+      dragged = false;
+      ring.classList.add("dial-drag");
+      try { ring.setPointerCapture(e.pointerId); } catch (err) { /* follows the pointer while it is over the ring */ }
+      var v = partAt(e, false);
+      if (v !== pos) { turnTo(v); dragged = true; }
+    });
+    ring.addEventListener("pointermove", function (e) {
+      if (e.pointerId !== dragId) return;
+      var v = partAt(e, false), was = now;
+      if (v === pos) return;
+      turnTo(v);
+      tick(now !== was);
+      dragged = true;
+    });
+    var dragEnd = function (e) {
+      if (e.pointerId !== dragId) return;
+      dragId = null;
+      ring.classList.remove("dial-drag");
+      choose(pos);
+      // the click a mouse sends at the end of a drag comes straight after this and is passed over; a finger's drag
+      // sends none, so the next tap must still count
+      setTimeout(function () { dragged = false; }, 0);
+    };
+    ring.addEventListener("pointerup", dragEnd);
+    ring.addEventListener("pointercancel", dragEnd);
+    // a tap on the ring (on phones, where only the sun itself drags, so the page still scrolls over the map)
+    ring.addEventListener("click", function (e) {
+      if (dragged) { dragged = false; return; }
+      if (e.target.closest(".dial-m, .dm-d")) return;
+      var v = partAt(e, true);
+      if (v >= 0) choose(v);
+    });
     // home page: scrolling with a mouse wheel or trackpad over the map (the ring of months) turns the year, a
-    // month per notch; everywhere else the page scrolls as normal. It only listens once the whole ring is on
-    // screen, so scrolling down the page past it never gets caught half-way, and there is a short pause between
-    // steps so a trackpad flick doesn't race round the whole year. (Phones tap the months instead.)
+    // part of a month per notch; everywhere else the page scrolls as normal. It only listens once the whole ring
+    // is on screen, so scrolling down the page past it never gets caught half-way, and there is a short pause
+    // between steps so a trackpad flick doesn't race round the whole year. (Phones tap and drag instead.)
     var hitBox = dial.closest(".island-dial") ? ring : null;
     if (hitBox) {
       var dHdr = d.querySelector(".site-header"), dReady = false, wSum = 0, wLast = 0, wStep = 0;
@@ -1716,15 +2074,15 @@
         if (t - wLast > 300) wSum = 0;
         wLast = t;
         wSum += dy;
-        if (Math.abs(wSum) >= 50 && t - wStep > 220) {
-          turnTo((now + (wSum > 0 ? 1 : -1) + 12) % 12);
+        if (Math.abs(wSum) >= 50 && t - wStep > 140) {
+          turnTo(pos + (wSum > 0 ? 1 : -1));
           wSum = 0;
           wStep = t;
         }
       }, { passive: false });
     }
-    var picked = getMonth();
-    turnTo(picked !== null && picked >= 0 ? picked : new Date().getMonth());
+    var picked = getMonth(), pickedPart = getPart();
+    turnTo(picked !== null && picked >= 0 ? picked * 3 + (pickedPart >= 0 ? pickedPart : 1) : sliderNow());
   }
 
   // ---- home: the train window onto the line to Ella (build.py ella_ride). Its pictures load once the section is
@@ -1806,42 +2164,81 @@
     show(first >= 0 ? first : had !== null && had >= 0 ? had : new Date().getMonth(), false);
   });
 
-  // ---- /tours/: everything in one place (build.py tour_finder). The sentence "We're ___, travelling in ___ for ___,
-  // and we'd love ___." is filled in one quick question at a time (or by tapping any blank). After every answer the
-  // whole list is sorted again: matching trip words, good weather in the month, the right length and who is coming
-  // all count. Tours that fit rise to the top with ticks saying why; the rest fade under "Possible with a few
-  // changes". The rows glide to their new places. The big photo shows the tour you point at (the best match after
-  // each answer). "Plan this trip" carries the sentence to the contact form.
-  // The first time on the page in a visit, the sentence fills the screen by itself over blurred trip photos (the
-  // little script in the page adds "tf-intro tf-dark" to <html> before anything is drawn). "Show my tours" fades the
-  // photos to white, then the sentence glides up into its usual place and the tours rise in under it.
+  // ---- /tours/: everything in one place (build.py tour_finder), in two parts.
+  // The sentence: the first time on the page in a visit, "We're ___, travelling in ___, and we'd love ___. We've got
+  // ___." fills the screen by itself over blurred trip photos (the little script in the page adds "tf-intro tf-dark"
+  // to <html> before anything is drawn) and is filled in one quick question at a time, or by tapping any blank.
+  // What they'd love are moments (the Ella train, a leopard, whales...); asked before the length, so the length
+  // question can say how long our tours with those moments take.
+  // The planner: "Show my tours" fades the screen to white and each answer lets go of the sentence and flies down
+  // into its own field (who's coming, the month, how long, the moments), which takes it as it lands. From there
+  // the fields re-sort the tours at once, in a fixed order of rules: how many of their moments, then the weather
+  // along the route in their month, then who's coming, then the length. Nothing is
+  // greyed out; each card says how it fits. Multi-day tours and day trips have a tab each. A slim band under the
+  // fields says what the month is like, and what each moment picked is like then.
   // Answers are kept for the rest of the visit, until the page is reloaded (that starts again, sentence and all);
-  // a month picked elsewhere on the site is filled in already;
-  // /tours/#wildlife (the old "Day tours" link) starts on "a single day".
+  // a month picked elsewhere on the site is filled in already. A shared link ("Share this list":
+  // ?who=…&month=…&len=…&love=…#planner) brings its own answers: on a first visit the sentence opens filled in,
+  // ready for "Show my tours". The old "Day tours" link (#wildlife) goes straight to the planner, on day trips.
   d.querySelectorAll("[data-tf]").forEach(function (tf) {
     var data;
     try { data = JSON.parse(tf.querySelector(".tf-data").textContent); } catch (err) { return; }
     var html = d.documentElement;
-    var me = tf.querySelector(".tf-me"), we = tf.querySelector(".tf-we"), blanks = [].slice.call(tf.querySelectorAll(".tf-b"));
+    var me = tf.querySelector(".tf-me"), we = tf.querySelector(".tf-we"), got = tf.querySelector(".tf-got");
+    // the blanks by their question (who, when, how long, what), whatever their order in the sentence
+    var blanks = [].slice.call(tf.querySelectorAll(".tf-b")).sort(function (a, b) { return a.getAttribute("data-q") - b.getAttribute("data-q"); });
+    var hintEl = tf.querySelector(".tf-hint"), lenHint = tf.querySelector(".tp-hint"), moList = tf.querySelector(".tp-mo");
+    var wordsBox = tf.querySelector(".tp-words");
     var chipsBox = tf.querySelector(".tf-chips"), qEl = tf.querySelector(".tf-q"), stepEl = tf.querySelector(".tf-step");
-    var skip = tf.querySelector(".tf-skip"), reset = tf.querySelector(".tf-reset"), gos = [].slice.call(tf.querySelectorAll(".tf-go"));
-    var showBtn = tf.querySelector(".tf-show"), topBox = tf.querySelector(".tf-top"), listBox = tf.querySelector(".tl");
-    var list = tf.querySelector(".tl-list"), sep = tf.querySelector(".tl-sep"), count = tf.querySelector(".tf-count");
-    var rows = [].slice.call(tf.querySelectorAll(".tl-row")), pics = [].slice.call(tf.querySelectorAll(".tl-frame img"));
-    var cap = tf.querySelector(".tl-photo figcaption"), capT = tf.querySelector(".tl-cap-t"), capS = tf.querySelector(".tl-cap-s");
-    if (!me || !we || blanks.length !== 4 || !chipsBox || !list || !sep || !gos.length || !topBox || !listBox ||
-        rows.length !== data.tours.length) { html.classList.remove("tf-intro", "tf-dark"); return; }
+    var skip = tf.querySelector(".tf-skip"), reset = tf.querySelector(".tf-reset"), showBtn = tf.querySelector(".tf-show");
+    var tp = tf.querySelector(".tp"), list = tf.querySelector(".tl-list"), count = tf.querySelector(".tf-count");
+    var gos = [].slice.call(tf.querySelectorAll(".tf-go")), rows = [].slice.call(tf.querySelectorAll(".tl-row"));
+    var selWho = tf.querySelector("#tp-who"), selLen = tf.querySelector("#tp-len");
+    var wBtns = [].slice.call(tf.querySelectorAll(".tp-w"));
+    var planImg = function (w) {
+      for (var k = 0; k < wBtns.length; k++) if (wBtns[k].getAttribute("data-w") === w) return wBtns[k].querySelector("img");
+      return null;
+    };
+    // the planner's box photos start loading now, though the planner is still hidden (they would otherwise wait
+    // until it shows, and an answer flying into its box would find it grey)
+    var warm = function () {
+      wBtns.forEach(function (b) { var im = b.querySelector("img"); if (im && im.loading === "lazy") im.loading = "eager"; });
+    };
+    var slHost = tf.querySelector(".tp-when [data-sl]"), anyBtn = tf.querySelector(".tp-any");
+    var tabs = [].slice.call(tf.querySelectorAll(".tp-tab")), clearBtn = tf.querySelector(".tp-clear"), shareBtn = tf.querySelector(".tp-share");
+    var wxM = tf.querySelector(".tp-wx-m"), wxS = tf.querySelector(".tp-wx-s"), wxOn = tf.querySelector(".tp-wx-on");
+    if (!me || !we || blanks.length !== 4 || !chipsBox || !tp || !list || !count || !gos.length || !selWho || !selLen ||
+        !slHost || !anyBtn || tabs.length !== 2 || rows.length !== data.tours.length) {
+      html.classList.remove("tf-intro", "tf-dark");
+      return;
+    }
     window.sbTfReady = true;
     // the site may live in a sub-folder (build.py apply_base_path): links and photos made here get the same start
     var planHref = gos[0].getAttribute("href"), base = planHref.replace(/\/contact-us\/#plan$/, "");
-    var why0 = rows.map(function (r) { return r.querySelector(".tl-why").innerHTML; });
     var rowOf = {};
     rows.forEach(function (r) { rowOf[r.getAttribute("data-i")] = r; });
-    var WHO = ["on my own", "a couple", "a family with kids", "a group of friends"];
-    var LEN = [["a single day", 1, 1], ["about a week", 2, 8], ["10 to 12 days", 9, 13], ["two weeks or more", 14, 99]];
+    var WHO = data.who;
+    var LEN = [[data.len[0], 1, 1], [data.len[1], 2, 6], [data.len[2], 7, 8], [data.len[3], 9, 13], [data.len[4], 14, 99]];
+    // the weather regions (name, places, 12 months, 36 thirds) and the places with rain records the tours' stops go
+    // by (name, 12, 36)
+    var REG = data.regions || [], DIST = data.wxp || [];
+    // the moments (build.py moments): their words in the sentence, their buttons, the category word each stands
+    // in for (old links and the home page's tour wheel say "beaches"), and what each is like month by month
+    var MO = data.mo || {};
+    var moSay = function (k) { return MO[k] ? MO[k][0] : k; };
+    var chipOf = function (k) { return MO[k] ? MO[k][1] : k; };
+    var fromWord = function (w) {
+      if (data.words.indexOf(w) >= 0) return w;
+      for (var k = 0; k < data.words.length; k++) if (MO[data.words[k]] && MO[data.words[k]][2] === w) return data.words[k];
+      return null;
+    };
     var Q = ["Who’s coming?", "When are you travelling?", "How long have you got?", "What would you love? Pick as many as you like"];
     var PH = ["who?", "when?", "how long?", "what?"];
-    var s = { who: -1, month: -1, len: -1, love: [] }, step = 0, shown = 0, capTimer = 0, drawn = false;
+    // the questions in the order of the sentence: who, when, the moments, then how long
+    var ORDER = [0, 1, 3, 2];
+    var nextQ = function (q) { return ORDER[Math.min(ORDER.indexOf(q) + 1, ORDER.length - 1)]; };
+    // part: which third of the month (0 early, 1 mid, 2 late; -1 not said, as when the month comes from another page)
+    var s = { who: -1, month: -1, part: -1, len: -1, love: [] }, step = 0, tab = 0, drawn = false, inFlight = null;
     // answers from earlier in this visit (a reload wipes them first: the little script in the page, build.py)
     try {
       var kept = JSON.parse(sessionStorage.getItem("sbTfS") || "null");
@@ -1849,50 +2246,105 @@
         if (kept.who >= 0 && kept.who < WHO.length) s.who = kept.who;
         if (kept.len >= 0 && kept.len < LEN.length) s.len = kept.len;
         if (kept.love && kept.love.filter) s.love = kept.love.filter(function (w) { return data.words.indexOf(w) >= 0; });
+        if (kept.part >= 0 && kept.part <= 2) s.part = kept.part;
       }
     } catch (err) { /* start empty */ }
     var had = getMonth();
-    if (had !== null && had >= 0 && had < 12) s.month = had;
-    // from the home page's "Want it all?" (/tours/?love=beaches#find): that word is picked, and the question
-    // shown is "What would you love?", ready for more
-    var given = window.URLSearchParams ? new URLSearchParams(location.search).get("love") : null;
+    if (had !== null && had >= 0 && had < 12) s.month = had; else s.part = -1;
+    // from a link: a shared planner (?who=1&month=8&len=2&love=beaches,safaris#planner), or the home page's "Want it
+    // all?" (/tours/?love=beaches#find: that word is picked, and the question shown is "What would you love?")
+    var qs = window.URLSearchParams ? new URLSearchParams(location.search) : null;
+    // a shared planner brings its own answers instead of any from earlier in this visit
+    if (qs && location.hash === "#planner" && ["who", "month", "len", "love"].some(function (k) { return qs.get(k) !== null; })) {
+      s = { who: -1, month: -1, part: -1, len: -1, love: [] };
+    }
+    var given = qs ? qs.get("love") : null;
     if (given) given.split(",").forEach(function (w) {
-      w = w.trim().toLowerCase();
-      if (data.words.indexOf(w) >= 0 && s.love.indexOf(w) < 0) s.love.push(w);
+      w = fromWord(w.trim().toLowerCase());
+      if (w && s.love.indexOf(w) < 0) s.love.push(w);
     });
-    step = s.who < 0 ? 0 : s.month < 0 ? 1 : s.len < 0 ? 2 : 3;
+    if (qs) {
+      var num = function (k, lo, hi) { var v = qs.get(k); return v !== null && /^\d+$/.test(v) && +v >= lo && +v <= hi ? +v : null; };
+      var qw = num("who", 0, WHO.length - 1), qm = num("month", 1, 12), ql = num("len", 0, LEN.length - 1), qp = num("part", 1, 3);
+      if (qw !== null) s.who = qw;
+      if (qm !== null) { s.month = qm - 1; s.part = qp !== null ? qp - 1 : -1; setMonth(qm - 1); }
+      if (ql !== null) s.len = ql;
+    }
+    step = s.who < 0 ? 0 : s.month < 0 ? 1 : !s.love.length ? 3 : 2;
     if (location.hash === "#find" && given) step = 3;
-    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    tab = s.len === 0 ? 1 : 0;
     var andList = function (a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; };
     var cap1 = function (w) { return w.charAt(0).toUpperCase() + w.slice(1); };
-    // in the big sentence a long list of trip words is cut short ("beaches, safaris, history and 3 more"), and all
-    // of them is "a bit of everything"; the sentence sent with an enquiry always names every one (full)
-    var loves = function (full) {
-      var n = s.love.length;
-      if (full || n <= 3) return andList(s.love);
-      if (n === data.words.length) return "a bit of everything";
-      return s.love.slice(0, 3).join(", ") + " and " + (n - 3) + " more";
+    var anything = function () { return s.who >= 0 || s.month >= 0 || s.len >= 0 || s.love.length > 0; };
+    // when: the year in 36 thirds (early, mid and late of each month); the slider's value is month * 3 + third
+    var PARTS = ["early", "mid", "late"];
+    var partName = function (v) { return cap1(PARTS[v % 3]) + " " + data.months[Math.floor(v / 3)]; };
+    var whenText = function () { return s.month < 0 ? "" : (s.part >= 0 ? PARTS[s.part] + " " : "") + data.months[s.month]; };
+    var value = function (q) {
+      return q === 0 ? (s.who >= 0 ? WHO[s.who] : "") : q === 1 ? whenText()
+        : q === 2 ? (s.len >= 0 ? LEN[s.len][0] : "") : andList(s.love.map(moSay));
     };
-    var value = function (q, full) {
-      return q === 0 ? (s.who >= 0 ? WHO[s.who] : "") : q === 1 ? (s.month >= 0 ? data.months[s.month] : "")
-        : q === 2 ? (s.len >= 0 ? LEN[s.len][0] : "") : loves(full);
+    // the sentence sent with an enquiry always names every moment
+    var sentence = function () {
+      var solo = s.who === 0, v = [0, 1, 2, 3].map(value);
+      return (solo ? "I’m " : "We’re ") + (v[0] ? v[0] + (v[1] ? ", travelling in " + v[1] : "") : "travelling" + (v[1] ? " in " + v[1] : "")) +
+        (v[3] ? ", and " + (solo ? "I’d" : "we’d") + " love " + v[3] : "") + "." + (v[2] ? " " + (solo ? "I’ve" : "We’ve") + " got " + v[2] + "." : "");
+    };
+    // in the big sentence each moment is its own piece (it flies to its chip on "Show my tours"); a long list is
+    // cut short ("the Ella train, a leopard and 3 more"), and all of them is "a bit of everything"
+    var lovesHtml = function () {
+      var n = s.love.length, wd = function (w, t) { return '<span class="tf-wd" data-w="' + escHtml(w) + '">' + escHtml(t || moSay(w)) + "</span>"; };
+      if (!n) return "";
+      if (n > 3 && n === data.words.length) return wd("*", "a bit of everything");
+      // up to three in full; past that the first two and "and 3 more", so the sentence doesn't fill with pills
+      var shown = s.love.slice(0, n > 3 ? 2 : 3).map(function (w) { return wd(w); });
+      if (n > 3) return shown.join(", ") + " and " + wd("+", (n - 2) + " more");
+      return shown.length < 2 ? shown[0] : shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1];
     };
     var options = function (q) {
       return q === 0 ? WHO : q === 1 ? data.months.map(function (m) { return m.slice(0, 3); })
-        : q === 2 ? LEN.map(function (l) { return l[0]; }) : data.words.map(cap1);
+        : q === 2 ? LEN.map(function (l) { return l[0]; }) : data.words.map(chipOf);
+    };
+    // how long the tours with the moments picked take: the answer to "how many days is enough?", shown on the
+    // length question and under the planner's "How long". fit: the lengths (LEN) those tours fall in.
+    var NUMW = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    var daysFor = function () {
+      var n = s.love.length;
+      if (!n) return null;
+      var have = data.tours.map(function (t) {
+        return [t[3], s.love.filter(function (k) { return (t[11] || []).indexOf(k) >= 0; }).length];
+      });
+      var span = function (ds) {
+        var lo = Math.min.apply(null, ds), hi = Math.max.apply(null, ds);
+        return lo === hi ? lo + " days" : lo + " to " + hi + " days";
+      };
+      var fits = function (ds, day) {
+        return LEN.map(function (l, k) { return k === 0 ? day : ds.some(function (d) { return d >= l[1] && d <= l[2]; }); });
+      };
+      var them = n === 1 ? moSay(s.love[0]) : n === 2 ? "both" : "all " + (NUMW[n] || n);
+      var all = have.filter(function (h) { return h[1] === n; });
+      var multi = all.filter(function (h) { return h[0] > 1; }).map(function (h) { return h[0]; });
+      var day = all.some(function (h) { return h[0] === 1; });
+      if (multi.length) return { say: "Our tours with " + them + " take " + span(multi) + (day ? ", or there’s a day trip" : ""),
+        short: "Tours with " + (n === 1 ? "it" : them) + ": " + span(multi).replace(" to ", "–"), fit: fits(multi, day) };
+      if (day) return { say: "There’s a day trip for " + (n === 1 ? "it" : "them"), short: "There’s a day trip for " + (n === 1 ? "it" : "them"),
+        fit: fits([], true) };
+      var best = Math.max.apply(null, have.filter(function (h) { return h[0] > 1; }).map(function (h) { return h[1]; }).concat([0]));
+      if (best > 0) {
+        var near = have.filter(function (h) { return h[0] > 1 && h[1] === best; }).map(function (h) { return h[0]; });
+        return { say: "None of our tours has " + (n === 2 ? "both" : "all " + (NUMW[n] || n)) + " yet. The closest (" + best + " of " + n + ") take " + span(near) +
+          ", and we’ll make yours", short: "No tour has " + (n === 2 ? "both" : "all " + (NUMW[n] || n)) + " yet. The closest take " +
+          span(near).replace(" to ", "–"), fit: fits(near, false) };
+      }
+      return { say: "None of our tours has " + (n === 1 ? "it" : "these") + " yet. We’ll plan it for you",
+        short: "Not in one of our tours yet. We’ll plan it", fit: fits([], false) };
     };
     var chosen = function (q, i) { return q === 3 ? s.love.indexOf(data.words[i]) >= 0 : [s.who, s.month, s.len][q] === i; };
-    var anything = function () { return s.who >= 0 || s.month >= 0 || s.len >= 0 || s.love.length > 0; };
-    var sentence = function () {
-      var solo = s.who === 0, v = [0, 1, 2, 3].map(function (q) { return value(q, true); });
-      return (solo ? "I’m " : "We’re ") + (v[0] || "travelling") + (v[1] ? ", travelling in " + v[1] : "") +
-        (v[2] ? " for " + v[2] : "") + (v[3] ? ", and " + (solo ? "I’d" : "we’d") + " love " + v[3] : "") + ".";
-    };
-
-    // the photos behind the full-screen sentence: the trip-word photos, one after another, slowly drifting; pointing
-    // at a trip word (or picking one) brings up its photo, and after that only the picked ones take turns
-    var bg = tf.querySelector(".tf-bg"), bgImgs = {}, bgOn = null, bgK = 0, bgTimer = 0;
     var intro = function () { return html.classList.contains("tf-intro"); };
+
+    // ---- the photos behind the full-screen sentence: the trip-word photos, one after another, slowly drifting;
+    // pointing at a trip word (or picking one) brings up its photo, and after that only the picked ones take turns
+    var bg = tf.querySelector(".tf-bg"), bgImgs = {}, bgOn = null, bgK = 0, bgTimer = 0;
     var bgShow = function (w) {
       var p = data.photos && data.photos[w];
       if (!bg || !p || !p[0]) return;
@@ -1925,128 +2377,203 @@
       }, 5200);
     };
 
+    // the when-slider (whenSlider, shared with the trip letter)
+    var nowV = sliderNow;
+    var makeSlider = function (host, onSet) { return whenSlider(host, data.months, onSet); };
+    var slV = function () { return s.month < 0 ? null : s.month * 3 + (s.part >= 0 ? s.part : 1); };
+    var whenSet = function (v) {
+      s.month = Math.floor(v / 3);
+      s.part = v % 3;
+      setMonth(s.month);
+    };
+    // the planner's slider
+    var planSl = makeSlider(slHost, function (v) { whenSet(v); draw(-1); });
+    anyBtn.addEventListener("click", function () { s.month = -1; s.part = -1; setMonth(-1); draw(-1); });
+    var slT = 0;
+    window.addEventListener("resize", function () {
+      clearTimeout(slT);
+      slT = setTimeout(function () { planSl.redraw(); if (introSl) introSl.redraw(); }, 120);
+    });
+    var introSl = null;   // the sentence's slider, made when its question is asked
+
+    // ---- the sentence and its question. An answer that changes fades in; among the moments only the one just
+    // picked does (the others stay put), and taking one away just closes the gap.
+    var shownLove = s.love.slice();
     var drawSentence = function (changed) {
       var solo = s.who === 0;
       me.textContent = solo ? "I’m" : "We’re";
       we.textContent = solo ? "I’d" : "we’d";
+      if (got) got.textContent = solo ? "I’ve" : "We’ve";
       blanks.forEach(function (b, q) {
         var v = value(q);
-        b.textContent = v || PH[q];
+        if (q === 3 && v) b.innerHTML = lovesHtml(); else b.textContent = v || PH[q];
         b.classList.toggle("empty", !v);
         b.classList.toggle("on", q === step);
-        if (q === changed) { b.classList.remove("new"); void b.offsetWidth; b.classList.add("new"); }
+        if (q !== changed) return;
+        if (q === 3) {
+          var added = s.love.filter(function (k) { return shownLove.indexOf(k) < 0; })[0];
+          var piece = added && (b.querySelector('.tf-wd[data-w="' + added.replace(/"/g, "") + '"]') ||
+            b.querySelector('.tf-wd[data-w="+"], .tf-wd[data-w="*"]'));
+          if (piece) piece.classList.add("new");
+        } else { b.classList.remove("new"); void b.offsetWidth; b.classList.add("new"); }
       });
+      shownLove = s.love.slice();
     };
+    // the answers to the question being asked. A new question brings its answers in; picking one only changes that
+    // answer (the rest stay still, with no second entrance)
+    var askedAt = -1;
     var drawAsk = function () {
       qEl.textContent = Q[step];
-      stepEl.textContent = (step + 1) + " of 4";
-      chipsBox.className = "tf-chips at-" + step;
-      chipsBox.innerHTML = options(step).map(function (o, i) {
-        var p = step === 3 && data.photos ? data.photos[data.words[i]] : null;
-        return '<button type="button" class="tf-c' + (p && p[0] ? " has-av" : "") + '" data-i="' + i + '" aria-pressed="' + chosen(step, i) +
-          '" style="animation-delay:' + (i * 0.03).toFixed(2) + 's">' +
-          (p && p[0] ? '<span class="tf-av"><img src="' + escHtml(base + p[0]) + '" alt=""' +
-            (p[1] ? ' style="object-position:' + escHtml(p[1]) + '"' : "") + "></span>" : "") +
-          '<span class="tf-cl">' + escHtml(o) + "</span></button>";
-      }).join("");
-      void chipsBox.offsetWidth;
-      chipsBox.classList.add("in");
-      skip.hidden = step === 3;
+      stepEl.textContent = (ORDER.indexOf(step) + 1) + " of 4";
+      // asking how long, with moments picked: how long our tours with them take, and the lengths they fall in
+      var dd = step === 2 ? daysFor() : null;
+      if (hintEl) { hintEl.textContent = dd ? dd.say : ""; hintEl.hidden = !dd; }
+      if (step === 1 && askedAt === 1 && introSl) {
+        introSl.set(slV());
+      } else if (step === 1) {
+        // when: the slider instead of twelve months
+        askedAt = 1;
+        chipsBox.className = "tf-chips at-1";
+        chipsBox.innerHTML = '<div class="sl" data-sl></div>';
+        introSl = makeSlider(chipsBox.querySelector(".sl"), function (v) { whenSet(v); draw(1); });
+        introSl.set(slV());
+        void chipsBox.offsetWidth;
+        chipsBox.classList.add("in");
+      } else if (step === askedAt && chipsBox.children.length) {
+        [].forEach.call(chipsBox.children, function (c, i) {
+          c.setAttribute("aria-pressed", chosen(step, i) ? "true" : "false");
+          c.classList.toggle("fit", !!(dd && dd.fit[i]));
+        });
+      } else {
+        askedAt = step;
+        introSl = null;
+        chipsBox.className = "tf-chips at-" + step;
+        if (step === 3) warm();
+        chipsBox.innerHTML = options(step).map(function (o, i) {
+          var p = step === 3 && data.photos ? data.photos[data.words[i]] : null;
+          // the moments: photo boxes, as in the planner (its .tp-w look; no data-w, so the planner's own boxes stay
+          // the ones the answers fly to). Each shows the planner box's own photo file, so it is fetched once and is
+          // already there when the answer flies into the planner.
+          var pi = step === 3 ? planImg(data.words[i]) : null;
+          var pic = pi ? '<img src="' + escHtml(pi.getAttribute("src")) + '"' + (pi.getAttribute("srcset") ? ' srcset="' + escHtml(pi.getAttribute("srcset")) +
+            '" sizes="' + escHtml(pi.getAttribute("sizes") || "132px") + '"' : "") : p && p[0] ? '<img src="' + escHtml(base + p[0]) + '"' : "";
+          if (step === 3) return '<button type="button" class="tp-w tf-box" data-i="' + i + '" aria-pressed="' + chosen(step, i) +
+            '" style="animation-delay:' + (i * 0.025).toFixed(3) + 's"><span class="tp-av">' + (pic ? pic + ' alt=""' +
+            (p && p[1] ? ' style="object-position:' + escHtml(p[1]) + '"' : "") + ">" : "") + '</span><span class="tp-wl">' + escHtml(o) + "</span></button>";
+          return '<button type="button" class="tf-c' + (dd && dd.fit[i] ? " fit" : "") + '" data-i="' + i +
+            '" aria-pressed="' + chosen(step, i) + '" style="animation-delay:' + (i * 0.03).toFixed(2) + 's">' +
+            '<span class="tf-cl">' + escHtml(o) + "</span></button>";
+        }).join("");
+        void chipsBox.offsetWidth;
+        chipsBox.classList.add("in");
+      }
+      // the moments may be many, so they move on with "Next"; how long is the last question
+      skip.hidden = step === ORDER[ORDER.length - 1];
+      skip.textContent = (step === 3 && s.love.length) || (step === 1 && s.month >= 0) ? "Next" : "Skip this one";
       reset.hidden = !anything();
+      if (showBtn) showBtn.firstChild.textContent = anything() ? "Show my tours" : "Show all " + data.tours.length + " tours";
     };
-    // the big photo beside the list and its caption: the tour you point at
-    var show = function (i) {
-      rows.forEach(function (r) { r.classList.toggle("on", +r.getAttribute("data-i") === i); });
-      if (i === shown || pics.length < 2) return;
-      shown = i;
-      // each tour has its own photo in the frame (build.py), with its WebP copies in srcset: the photo is loaded
-      // the first time its tour is pointed at, and fades in once it has arrived (unless another tour has been
-      // pointed at meanwhile)
-      var t = data.tours[i], pic = null;
-      pics.forEach(function (p) { if (+p.getAttribute("data-i") === i) pic = p; });
-      if (!pic) return;
-      var swap = function () {
-        if (shown !== i) return;
-        pics.forEach(function (p) { p.classList.toggle("on", p === pic); });
-      };
-      if (pic.hasAttribute("data-src")) {
-        if (pic.hasAttribute("data-srcset")) pic.setAttribute("srcset", pic.getAttribute("data-srcset"));
-        pic.setAttribute("src", pic.getAttribute("data-src"));
-        pic.removeAttribute("data-src");
-        pic.removeAttribute("data-srcset");
-      }
-      if (pic.complete && pic.naturalWidth) swap();
-      else { pic.onload = swap; pic.onerror = swap; }
-      if (cap) {
-        clearTimeout(capTimer);
-        cap.classList.add("swap");
-        capTimer = setTimeout(function () { capT.textContent = t[0]; capS.textContent = t[7] || ""; cap.classList.remove("swap"); }, 230);
-      }
+
+    // ---- the weather (build.py, from 20 years of rain records): twelve letters a month or 36 a third of a month
+    // (early, mid, late), G sunny, M mixed, R rainy
+    var ICONS = data.icons || {};   // the cards' weather icons (sun, sun and cloud, rain)
+    // the letter of a region or district row in month m, or with p (0-2) in that part of it
+    var wxAt = function (row, m, p) { return p >= 0 && row[3] ? row[3].charAt(m * 3 + p) : row[2].charAt(m); };
+    // how a tour does in month m (and part p): from its stops' own rain (or, without a route, its best months).
+    // build.py route_code works it out the same way.
+    var tourWx = function (t, m, p) {
+      if (m < 0) return null;
+      var ds = (t[10] || []).filter(function (r) { return r !== null && DIST[r]; });
+      var codes = ds.length ? ds.map(function (r) { return p >= 0 ? DIST[r][2].charAt(m * 3 + p) : DIST[r][1].charAt(m); })
+        : [(t[6] || "MMMMMMMMMMMM").charAt(m)];
+      var sun = codes.filter(function (c) { return c === "G"; }).length;
+      var sc = codes.reduce(function (a, c) { return a + (c === "G" ? 2 : c === "M" ? 1 : 0); }, 0) / codes.length;
+      return { sc: sc, sun: sun, n: codes.length, code: sc >= 1.5 ? "G" : sc >= 0.9 ? "M" : "R" };
     };
-    rows.forEach(function (r) {
-      var i = +r.getAttribute("data-i"), link = r.querySelector(".tl-link");
-      r.addEventListener("mouseenter", function () { show(i); });
-      r.addEventListener("focusin", function () { show(i); });
-      // clicking a tour: the pale circle of every other page link takes it (with the tour's name, and its length
-      // above, data-pt-lead). The user found the photo opening out of the frame jumpy here (2026-11-24). The tour
-      // page's own big photo starts loading at once, so it is ready when the page opens.
-      if (link) link.addEventListener("click", function (e) {
-        if (leaving || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0) return;
-        var t = data.tours[i];
-        if (t[8]) { var pre = new Image(); pre.src = base + t[8]; }
+    var wxText = function (x) {
+      var mon = whenText();
+      if (x.n === 1) return x.code === "G" ? "At its best in " + mon : x.code === "M" ? "Mixed weather in " + mon : "Rainy season in " + mon;
+      if (x.sun === x.n) return "Sunny all the way in " + mon;
+      if (x.sun) return x.sun + " of " + x.n + " stops sunny in " + mon + (x.code === "R" ? ". We can change the route" : "");
+      return (x.code === "R" ? "Mostly rainy in " : "Mixed weather in ") + mon + (x.code === "R" ? ". We can change the route" : "");
+    };
+    // the band under the fields: the month in words
+    var paintWx = function () {
+      var m = s.month;
+      if (!wxM) return;
+      if (m < 0) {
+        wxM.textContent = "Pick your month";
+        wxS.textContent = "Two monsoons, one island: one side of Sri Lanka is always sunny.";
+        wxOn.hidden = true;
+        return;
+      }
+      var sun = REG.filter(function (r) { return wxAt(r, m, s.part) === "G"; }).map(function (r) { return r[0]; });
+      wxM.textContent = cap1(whenText());
+      wxS.textContent = sun.length ? "Sunniest: " + andList(sun) : "Showers almost everywhere, with sunny spells";
+      wxOn.textContent = (data.events || [])[m] || "";
+      wxOn.hidden = !wxOn.textContent;
+    };
+    // under the month: each moment picked, and what it's like that month ("Whales: off Trincomalee now, not
+    // Mirissa"). A moment none of our tours has says so, whatever the month.
+    var drawMo = function () {
+      if (!moList) return;
+      var m = s.month, items = [];
+      s.love.forEach(function (k) {
+        var held = data.tours.some(function (t) { return (t[11] || []).indexOf(k) >= 0; });
+        var line = m >= 0 && MO[k] ? MO[k][3][m] : ["", ""];
+        var kind = held ? line[0] : "P", text = held ? line[1] : "Not in our tours yet. We’ll plan it for you";
+        if (text) items.push('<li class="' + kind + '"><b>' + escHtml(chipOf(k)) + "</b> " + escHtml(text) + "</li>");
       });
-    });
-    var rank = function () {
-      var M = data.months, any = anything();
-      return data.tours.map(function (t, i) {
-        var days = t[3], dur = days === 1 ? "Day trip" : t[4], words = t[5], sea = t[6], sc = 0, why = [];
-        var lenMark = 2;
-        if (s.len >= 0) {
-          var lo = LEN[s.len][1], hi = LEN[s.len][2];
-          if (days >= lo && days <= hi) { sc += 3; lenMark = 1; }
-          else { sc -= Math.min(Math.abs(days - lo), Math.abs(days - hi)) > 3 ? 5 : 1; lenMark = 0; dur += ", can be changed"; }
-        } else if (days === 1) sc -= 2;   // day trips are add-ons, unless a single day is what they want
-        why.push([lenMark, dur]);
-        words.forEach(function (w) { var hit = s.love.indexOf(w) >= 0; if (hit) sc += 3; why.push([hit ? 1 : 2, cap1(w)]); });
-        if (s.love.length && !s.love.some(function (l) { return words.indexOf(l) >= 0; })) sc -= 6;
-        if (s.month >= 0 && sea) {
-          var c = sea.charAt(s.month);
-          if (c === "G") { sc += 3; why.push([1, "Best weather in " + M[s.month]]); }
-          else if (c === "M") { sc += 1; why.push([1, "Good in " + M[s.month]]); }
-          else { sc -= 4; why.push([0, "Rainy season in " + M[s.month]]); }
-        }
-        if (s.who === 2 && words.indexOf("family fun") >= 0) { sc += 3; why.push([1, "Good with children"]); }
-        if (s.who === 1 && words.indexOf("romance") >= 0) { sc += 2; why.push([1, "Made for two"]); }
-        if (s.who === 3 && words.indexOf("adventure") >= 0) { sc += 1; why.push([1, "Great with friends"]); }
-        return { i: i, sc: any ? sc : 0, why: why };
-      }).sort(function (a, b) { return b.sc - a.sc || a.i - b.i; });
+      moList.innerHTML = items.join("");
+      moList.hidden = !items.length;
+      if (wxOn && m >= 0) wxOn.hidden = !wxOn.textContent || items.length > 0;   // their own lines say what's on
     };
-    var whyHtml = function (x, best) {
-      return (best ? '<span class="tl-best">Best match</span>' : "") + x.why.map(function (w) {
-        return "<span" + (w[0] === 1 ? ' class="ok"' : w[0] === 0 ? ' class="no"' : "") + ">" + escHtml(w[1]) + "</span>";
-      }).join("");
+
+    // ---- the tours, best first: how many of their trip words, the weather along the route in their month, who's
+    // coming, the length (the nearest first), and the usual order to break a tie
+    var rank = function () {
+      var lr = s.len >= 0 ? LEN[s.len] : null;
+      return data.tours.map(function (t, i) {
+        var days = t[3], words = t[5], why = [], wb = 0;
+        var hits = s.love.filter(function (w) { return (t[11] || []).indexOf(w) >= 0; });
+        var ld = !lr || days === 1 ? 0 : days < lr[1] ? lr[1] - days : days > lr[2] ? days - lr[2] : 0;
+        hits.forEach(function (w) { why.push(chipOf(w)); });
+        if (lr && days > 1 && !ld) why.push("Right length");
+        if (s.who === 1 && words.indexOf("romance") >= 0) { wb = 1; why.push("Made for two"); }
+        if (s.who === 2 && words.indexOf("family fun") >= 0) { wb = 1; why.push("Good with children"); }
+        if (s.who === 3 && words.indexOf("adventure") >= 0) { wb = 1; why.push("Great with friends"); }
+        if (s.who === 4 && words.indexOf("adventure") < 0 && days > 1 && days <= 12) { wb = 1; why.push("An easy pace for parents"); }
+        var x = tourWx(t, s.month, s.part);
+        // the weather counts in three steps (sunny, mixed, rainy), so a hair's difference doesn't decide
+        return { i: i, why: why, wx: x, key: [hits.length, x ? { G: 2, M: 1, R: 0 }[x.code] : 0, wb, -ld, -i] };
+      }).sort(function (a, b) {
+        for (var k = 0; k < a.key.length; k++) if (a.key[k] !== b.key[k]) return b.key[k] - a.key[k];
+        return 0;
+      });
     };
     var drawList = function () {
-      var any = anything(), res = rank(), fits = any ? res.filter(function (x) { return x.sc > 0; }).length : res.length;
-      var glide = drawn && !calmDest && !intro();
-      var before = glide ? rows.map(function (r) { return r.getBoundingClientRect().top; }) : null;
-      res.forEach(function (x, k) {
-        var r = rowOf[x.i];
-        if (any && k === fits) list.appendChild(sep);
-        list.appendChild(r);
-        r.querySelector(".tl-n").textContent = pad(k + 1);
-        r.classList.toggle("dim", any && x.sc <= 0);
-        r.querySelector(".tl-why").innerHTML = any ? whyHtml(x, k === 0 && x.sc > 0) : why0[x.i];
+      var any = anything(), res = rank();
+      var mine = res.filter(function (x) { return (data.tours[x.i][3] === 1) === (tab === 1); });
+      var glide = drawn && !calmDest && !intro() && !inFlight;
+      var before = glide ? rows.map(function (r) { return r.hidden ? null : r.getBoundingClientRect().top; }) : null;
+      res.forEach(function (x) { list.appendChild(rowOf[x.i]); });
+      rows.forEach(function (r) { r.hidden = (r.getAttribute("data-day") === "1") !== (tab === 1); });
+      mine.forEach(function (x, k) {
+        var r = rowOf[x.i], wxEl = r.querySelector(".tl-wx"), whyEl = r.querySelector(".tl-why"), best = any && k === 0;
+        r.classList.toggle("best", best);
+        wxEl.hidden = !x.wx;
+        if (x.wx) { wxEl.className = "tl-wx " + x.wx.code; wxEl.innerHTML = ICONS[x.wx.code] + "<span>" + escHtml(wxText(x.wx)) + "</span>"; }
+        whyEl.hidden = !(best || x.why.length);
+        whyEl.innerHTML = (best ? '<span class="tl-best">Best match</span>' : "") +
+          x.why.map(function (w) { return '<span class="ok">' + escHtml(w) + "</span>"; }).join("");
         [].forEach.call(r.querySelectorAll(".tl-ms i"), function (c, m) { c.classList.toggle("x", m === s.month); });
       });
-      sep.hidden = !(any && fits < res.length);
-      if (sep.hidden) list.appendChild(sep);
-      count.textContent = !any ? "All " + res.length + " tours" : fits === 0 ? "None fits exactly, and every tour can be changed"
-        : fits === 1 ? "1 tour fits you" : fits + " tours fit you, best first";
-      if (showBtn) showBtn.firstChild.textContent = !any || !fits ? "Show all " + res.length + " tours"
-        : fits === 1 ? "Show my tour" : "Show my " + fits + " tours";
-      if (glide) {   // each row glides from where it was to its new place
+      count.textContent = mine.length + (tab ? " day trips" : " tours") + (any ? ", best match first" : "");
+      tabs.forEach(function (b, k) { b.setAttribute("aria-selected", k === tab ? "true" : "false"); });
+      if (clearBtn) clearBtn.hidden = !any;
+      if (glide) {   // each card glides from where it was to its new place
         rows.forEach(function (r, j) {
+          if (r.hidden || before[j] === null) return;
           var dy = before[j] - r.getBoundingClientRect().top;
           if (Math.abs(dy) < 1) return;
           r.style.transition = "none";
@@ -2055,26 +2582,82 @@
         void list.offsetHeight;
         rows.forEach(function (r) {
           if (!r.style.transform) return;
-          r.style.transition = "transform .7s cubic-bezier(.2, .7, .2, 1), opacity .4s";
+          r.style.transition = "transform .7s cubic-bezier(.2, .7, .2, 1)";
           r.style.transform = "";
         });
       }
-      show(res[0].i);
-      var top = fits ? data.tours[res[0].i][0] : "";
+      var top = any && mine.length ? data.tours[mine[0].i][0] : "";
       gos.forEach(function (g) {
         g.setAttribute("href", any ? planHref.split("#")[0] + "?trip=" + encodeURIComponent(sentence()) +
           (top ? "&tour=" + encodeURIComponent(top) : "") + "#plan" : planHref);
       });
       drawn = true;
     };
-    var draw = function (changed) {
-      drawSentence(changed);
-      drawAsk();
-      drawList();
-      try { sessionStorage.setItem("sbTfS", JSON.stringify({ who: s.who, len: s.len, love: s.love })); } catch (err) { /* not kept */ }
+    // the planner's fields show the answers; those still flying down from the sentence wait (skip)
+    var drawFields = function (skip) {
+      skip = skip || {};
+      if (!skip.who) selWho.value = String(s.who);
+      if (!skip.len) selLen.value = String(s.len);
+      if (!skip.month) planSl.set(slV());
+      anyBtn.setAttribute("aria-pressed", s.month < 0 ? "true" : "false");
+      wBtns.forEach(function (b) {
+        var w = b.getAttribute("data-w");
+        if (!(skip.words && skip.words.indexOf(w) >= 0)) b.setAttribute("aria-pressed", s.love.indexOf(w) >= 0 ? "true" : "false");
+      });
+      var dd = daysFor();
+      if (lenHint) { lenHint.textContent = dd ? dd.say : ""; lenHint.hidden = !dd; }   // (under the moments: room for the whole line)
     };
+    // the moments picked come first in their row (where the answers land, and in view at the start of the row): on
+    // arrival, on "Show my tours" and on "Clear", never on a click, so a box doesn't jump from under the pointer
+    var front = function () {
+      if (!wordsBox) return;
+      var picked = s.love.map(function (k) { return wordsBox.querySelector('.tp-w[data-w="' + k.replace(/"/g, "") + '"]'); }).filter(Boolean);
+      wBtns.slice().sort(function (a, b) {
+        var pa = picked.indexOf(a), pb = picked.indexOf(b);
+        return (pa < 0 ? 999 + wBtns.indexOf(a) : pa) - (pb < 0 ? 999 + wBtns.indexOf(b) : pb);
+      }).forEach(function (b) { wordsBox.appendChild(b); });
+      wordsBox.scrollLeft = 0;
+    };
+    var keep = function () {
+      try { sessionStorage.setItem("sbTfS", JSON.stringify({ who: s.who, len: s.len, love: s.love, part: s.part })); } catch (err) { /* not kept */ }
+    };
+    // On the full-screen sentence, an answer that adds or takes away a line (a moment picked or dropped), or a new
+    // question with more or fewer answers, moves everything under it, and since the screen keeps its words in the
+    // middle, everything above it a little too. Each part glides from where it was to its new place instead of
+    // jumping there in one frame: measured before and after the change, then eased back from the difference.
+    // (not the first drawing as the page opens: the page's own entrance brings the parts in then)
+    var glideParts = [].slice.call(tf.querySelectorAll(".tf-top > *")), glideOn = false;
+    var glide = function (change) {
+      if (!glideOn || !intro() || calmDest || !Element.prototype.animate) {
+        change();
+        if (!glideOn) window.requestAnimationFrame(function () { glideOn = true; });
+        return;
+      }
+      var was = glideParts.map(function (p) { return p.getBoundingClientRect().top; });   // (part-way through a glide, where it shows now)
+      change();
+      glideParts.forEach(function (p, k) {
+        if (p._glide) { p._glide.cancel(); p._glide = null; }
+        var dy = was[k] - p.getBoundingClientRect().top;
+        if (Math.abs(dy) < 1) return;
+        p._glide = p.animate([{ transform: "translateY(" + dy.toFixed(1) + "px)" }, { transform: "translateY(0)" }],
+          { duration: 460, easing: "cubic-bezier(.2, .7, .2, 1)" });
+      });
+    };
+    var draw = function (changed) {
+      glide(function () {
+        drawSentence(changed);
+        drawAsk();
+        if (!inFlight) drawFields();
+        paintWx();
+        drawMo();
+        drawList();
+      });
+      keep();
+    };
+
+    // ---- the sentence's answers
     chipsBox.addEventListener("click", function (e) {
-      var c = e.target.closest(".tf-c");
+      var c = e.target.closest(".tf-c, .tf-box");
       if (!c) return;
       var i = +c.getAttribute("data-i"), q = step;
       if (q === 3) {
@@ -2083,14 +2666,14 @@
         if (s.love.indexOf(w) >= 0) { bgShow(w); cycle(); }
       } else {
         s[["who", "month", "len"][q]] = i;
-        if (q === 1) setMonth(i);
-        step = q + 1;
+        if (q === 2) tab = i === 0 ? 1 : 0;
+        step = nextQ(q);
       }
       draw(q);
     });
-    // pointing at a trip word brings up its photo behind the sentence
+    // pointing at a moment brings up its photo behind the sentence
     chipsBox.addEventListener("mouseover", function (e) {
-      var c = e.target.closest(".tf-c.has-av");
+      var c = e.target.closest(".tf-box");
       if (!c || !intro()) return;
       bgShow(data.words[+c.getAttribute("data-i")]);
       cycle();
@@ -2101,61 +2684,334 @@
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); step = q; draw(-1); }
       });
     });
-    skip.addEventListener("click", function () { step = Math.min(3, step + 1); draw(-1); });
-    reset.addEventListener("click", function () { s = { who: -1, month: -1, len: -1, love: [] }; step = 0; draw(-1); });
+    skip.addEventListener("click", function () { step = nextQ(step); draw(-1); });
+    reset.addEventListener("click", function () { s = { who: -1, month: -1, part: -1, len: -1, love: [] }; setMonth(-1); step = 0; tab = 0; draw(-1); });
 
-    // "Show my tours": the photos fade to white, then the sentence glides up into its usual place and the tours
-    // rise in under it. It happens once a visit.
+    // ---- the planner's fields
+    // an open drop-down list closes once the page scrolls a little (it would otherwise ride along over the page).
+    // These styled lists have no "close" of their own and ignore blur(); taking the drop-down out of the page and
+    // straight back closes its list and keeps its answer and its listeners.
+    var isOpen = function (el) { try { return el.matches(":open"); } catch (err) { return false; } };
+    var openY = null;
+    [selWho, selLen].forEach(function (el) {
+      ["pointerdown", "keydown"].forEach(function (ev) { el.addEventListener(ev, function () { openY = window.scrollY; }); });
+    });
+    window.addEventListener("scroll", function () {
+      var open = [selWho, selLen].filter(isOpen);
+      if (!open.length) { openY = null; return; }
+      if (openY === null) openY = window.scrollY;
+      if (Math.abs(window.scrollY - openY) < 6) return;
+      open.forEach(function (el) { var p = el.parentNode, n = el.nextSibling; p.removeChild(el); p.insertBefore(el, n); });
+      openY = null;
+    }, { passive: true });
+    selWho.addEventListener("change", function () { s.who = +selWho.value; draw(-1); });
+    selLen.addEventListener("change", function () {
+      s.len = +selLen.value;
+      if (s.len === 0) tab = 1; else if (s.len > 0) tab = 0;
+      draw(-1);
+    });
+    wBtns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        var w = b.getAttribute("data-w");
+        s.love = s.love.indexOf(w) >= 0 ? s.love.filter(function (x) { return x !== w; }) : s.love.concat([w]);
+        draw(-1);
+      });
+    });
+    tabs.forEach(function (b, k) { b.addEventListener("click", function () { if (tab !== k) { tab = k; drawList(); } }); });
+    if (clearBtn) clearBtn.addEventListener("click", function () {
+      s = { who: -1, month: -1, part: -1, len: -1, love: [] };
+      setMonth(-1);
+      step = 0;
+      draw(-1);
+      front();
+    });
+    // "Share this list": a link that opens the planner just like this (phones get their own share sheet)
+    if (shareBtn) {
+      var shareSay = shareBtn.textContent, shareT = 0;
+      var link = function () {
+        var q = [];
+        if (s.who >= 0) q.push("who=" + s.who);
+        if (s.month >= 0) q.push("month=" + (s.month + 1) + (s.part >= 0 ? "&part=" + (s.part + 1) : ""));
+        if (s.len >= 0) q.push("len=" + s.len);
+        if (s.love.length) q.push("love=" + s.love.map(encodeURIComponent).join(","));
+        return location.origin + location.pathname + (q.length ? "?" + q.join("&") : "") + "#planner";
+      };
+      var said = function (t) {
+        shareBtn.textContent = t;
+        clearTimeout(shareT);
+        shareT = setTimeout(function () { shareBtn.textContent = shareSay; }, 2400);
+      };
+      shareBtn.addEventListener("click", function () {
+        var url = link();
+        if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+          navigator.share({ title: d.title, text: sentence(), url: url }).catch(function () { /* closed */ });
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () { said("Link copied"); }, function () { said("Couldn’t copy the link"); });
+        } else {
+          history.replaceState(null, "", url);
+          said("The link is in the address bar");
+        }
+      });
+    }
+    rows.forEach(function (r) {
+      var i = +r.getAttribute("data-i"), a = r.querySelector(".tl-link");
+      // clicking a tour: the pale circle of every other page link takes it (with the tour's name, and its length
+      // above, data-pt-lead). The tour page's own big photo starts loading at once, so it is ready when it opens.
+      if (a) a.addEventListener("click", function (e) {
+        if (leaving || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0) return;
+        var t = data.tours[i];
+        if (t[8]) { var pre = new Image(); pre.src = base + t[8]; }
+      });
+    });
+
+    // ---- "Show my tours": lift, then place. Lift: the sentence's other words and its question fade away, and its
+    // answers stay where they are, as pills lifted a little off the page. Place: the planner is already there
+    // underneath (its fields empty where an answer is on its way); the dark and the photos dissolve, and the pills
+    // go one after another, in the order the planner fills (who's coming, how long, the month, the moments), each
+    // on its own gentle curve to its own field. On the way
+    // each pill reshapes into its field (size, corners, colour) and its words give way to the field's own ("January"
+    // to "Jan"), so it arrives looking exactly like the field, which then simply takes over.
+    var flights = function () {
+      var out = [], add = function (src, text, key, target, hidden) {
+        if (src && target) out.push({ src: src, text: text, key: key, target: target, hidden: !!hidden });
+      };
+      // in the order the fields fill the planner: who's coming, how long, the month, then the moments
+      if (s.who >= 0) add(blanks[0], WHO[s.who], "who", selWho.closest(".tp-sel"));
+      if (s.len >= 0) add(blanks[2], LEN[s.len][0], "len", selLen.closest(".tp-sel"));
+      if (s.month >= 0) add(blanks[1], whenText(), "month", planSl.tip);   // into the slider's label over its handle
+      var more = blanks[3].querySelector('.tf-wd[data-w="+"], .tf-wd[data-w="*"]');
+      s.love.forEach(function (w) {
+        var src = blanks[3].querySelector('.tf-wd[data-w="' + w.replace(/"/g, "") + '"]');
+        add(src || more, moSay(w), "w:" + w, tf.querySelector('.tp-w[data-w="' + w.replace(/"/g, "") + '"]'), !src);
+      });
+      return out;
+    };
+    // the copies, exactly over the pills (a pill that wraps onto two lines straightens out into one), which hide
+    var lift = function (list) {
+      var ghosts = list.map(function (f) {
+        var r = f.src.getClientRects()[0] || f.src.getBoundingClientRect(), cs = getComputedStyle(f.src);
+        var g = d.createElement("div"), w = d.createElement("span");
+        g.className = "tf-ghost";
+        w.className = "tf-gw";
+        w.textContent = f.text;
+        w.style.cssText = "left:" + cs.paddingLeft + ";transform:translateY(-50%);font-family:" + cs.fontFamily + ";font-size:" + cs.fontSize +
+          ";font-style:" + (f.hidden ? "normal" : cs.fontStyle) + ";color:" + cs.color;
+        g.appendChild(w);
+        g.style.cssText = "left:" + r.left.toFixed(1) + "px;top:" + r.top.toFixed(1) + "px;height:" + r.height.toFixed(1) + "px;width:" +
+          r.width.toFixed(1) + "px;border-radius:" + cs.borderTopLeftRadius + ";background-color:" + cs.backgroundColor + ";box-shadow:" + cs.boxShadow;
+        body.appendChild(g);
+        var full = w.offsetWidth + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+        if (full > r.width + 1) g.style.width = full.toFixed(1) + "px";
+        if (f.hidden) g.style.opacity = "0";   // the moments behind "and 3 more" appear as they go
+        return g;
+      });
+      list.forEach(function (f) { f.src.classList.add("gone"); });
+      return ghosts;
+    };
+    // the intro's look on a layer of its own, exactly where it was: its photos and the sentence with its question,
+    // moved there (not copied), and put back once the layer has gone
+    var topBox = tf.querySelector(".tf-top");
+    var hang = function () {
+      var c = d.createElement("div"), hold = d.createElement("div"), r = topBox.getBoundingClientRect();
+      // the photos are part-way through their slow drift: they keep exactly the look they have now (moving an
+      // element would otherwise snap its drift to the end)
+      if (bg) [].forEach.call(bg.querySelectorAll("img"), function (im) {
+        var cs = getComputedStyle(im);
+        im.style.transition = "none";
+        im.style.transform = cs.transform;
+        im.style.opacity = cs.opacity;
+      });
+      c.className = "tf-curtain tf-intro tf-dark";
+      c.setAttribute("aria-hidden", "true");
+      hold.className = "tf-hold";
+      hold.style.cssText = "left:" + r.left.toFixed(1) + "px;top:" + r.top.toFixed(1) + "px;width:" + r.width.toFixed(1) + "px";
+      if (bg) c.appendChild(bg);
+      hold.appendChild(topBox);
+      c.appendChild(hold);
+      body.appendChild(c);
+      return c;
+    };
+    var unhang = function (c) {
+      tf.insertBefore(topBox, tp);
+      if (bg) {
+        tf.insertBefore(bg, topBox);
+        [].forEach.call(bg.querySelectorAll("img"), function (im) { im.style.transition = im.style.transform = im.style.opacity = ""; });
+      }
+      c.remove();
+    };
+    // the field taking its answer, the moment its pill lands on it
+    var land = function (f) {
+      var field = f.target;
+      if (f.key === "who") selWho.value = String(s.who);
+      else if (f.key === "len") selLen.value = String(s.len);
+      else if (f.key === "month") { planSl.wait(false); field = slHost.querySelector(".sl-th"); }
+      else field.setAttribute("aria-pressed", "true");
+      field.classList.remove("tp-wait", "tp-got");
+      void field.offsetWidth;
+      field.classList.add("tp-got");
+    };
+    // each pill, after the lift, on its own curve to its field: one after another (flights() sets the order). A
+    // moment becomes its photo box: the box's photo shows through early, as the pill opens out into the square.
+    var fly = function (list, ghosts) {
+      var left = ghosts.length, rise = 260, gap = Math.max(55, Math.min(110, 450 / ghosts.length));
+      var row = wordsBox ? wordsBox.getBoundingClientRect() : null;
+      ghosts.forEach(function (g, k) {
+        var f = list[k], t = f.target, gr = g.getBoundingClientRect(), sel = t.matches(".tp-sel"), tile = t.matches(".tp-w");
+        var b = t.getBoundingClientRect(), tr = { left: b.left, top: b.top, width: b.width, height: b.height };
+        // a box further along the row than the screen shows: the pill slips into the row at its edge and fades there
+        var tucked = tile && row && tr.left > row.right - 24;
+        if (tucked) tr.left = row.right - tr.width * .55;
+        var dur = tile ? 920 : 800;
+        // the field as it will look once it has the answer: a copy of it, laid inside the pill, that fades in as it lands
+        var c = t.cloneNode(true);
+        c.removeAttribute("id");
+        [].forEach.call(c.querySelectorAll("[id]"), function (x) { x.removeAttribute("id"); });
+        c.classList.remove("tp-got", "tp-wait");
+        c.classList.add("tf-gf");
+        // a photo box's photo shows straight away, in the copy and in the box it lands on (never held back by the
+        // photos' fade-in, which would leave a grey square and then fade the photo in again after landing)
+        [].forEach.call(c.querySelectorAll("img"), function (im) { im.classList.remove("img-wait", "img-in"); im.loading = "eager"; });
+        [].forEach.call(t.querySelectorAll("img"), function (im) { im.classList.remove("img-wait"); im.loading = "eager"; });
+        c.setAttribute("aria-hidden", "true");
+        if (sel) c.querySelector("select").value = String(f.key === "who" ? s.who : s.len);
+        else c.setAttribute("aria-pressed", "true");
+        // centred in the pill, so the pill opening out reveals it from the middle
+        c.style.cssText += ";width:" + tr.width.toFixed(1) + "px;height:" + tr.height.toFixed(1) + "px;left:50%;top:50%;transform:translate(-50%, -50%)";
+        g.appendChild(c);
+        var face = getComputedStyle(sel ? c.querySelector("select") : c), w = g.firstChild;
+        var k2 = (parseFloat(face.fontSize) || 15) / (parseFloat(w.style.fontSize) || 40);
+        var delay = rise + k * gap, ease = "cubic-bezier(.45, 0, .2, 1)";
+        // the curve: through a point a little above the straight line between the two
+        var dist = Math.hypot(tr.left - gr.left, tr.top - gr.top), arc = Math.min(70, dist * .2);
+        var px = function (v) { return v.toFixed(1) + "px"; };
+        var box = [
+          { left: px(gr.left), top: px(gr.top), width: px(gr.width), height: px(gr.height), borderRadius: g.style.borderRadius,
+            backgroundColor: g.style.backgroundColor, opacity: f.hidden ? 0 : 1 },   // (its shadow carries on from the lift)
+          { offset: .3, opacity: 1 },
+          { offset: .5, left: px((gr.left + tr.left) / 2), top: px((gr.top + tr.top) / 2 - arc),
+            width: px((gr.width + tr.width) / 2), height: px((gr.height + tr.height) / 2) },
+          { left: px(tr.left), top: px(tr.top), width: px(tr.width), height: px(tr.height), borderRadius: face.borderTopLeftRadius,
+            backgroundColor: face.backgroundColor, boxShadow: "0 0 0 rgba(0, 0, 0, 0)", opacity: tucked ? 0 : 1 }
+        ];
+        if (tucked) box.splice(3, 0, { offset: .72, opacity: 1 });
+        // lift: a pill rises off the page as the words round it fade (a little bigger, a deeper shadow), then sets off
+        g.animate([{ transform: "scale(1)" }, { transform: "scale(1.05)", offset: delay / (delay + dur) }, { transform: "scale(1)" }],
+          { duration: delay + dur, easing: "ease-out", fill: "forwards" });
+        g.animate([{ boxShadow: g.style.boxShadow }, { boxShadow: "0 16px 34px rgba(0, 0, 0, .24)" }], { duration: rise, fill: "forwards" });
+        // its words shrink towards the field's size and give way, half way, to the field's own (for a photo box,
+        // sooner and more gently: the photo shows through as the pill opens out)
+        var out = tile ? [.18, .42] : [.28, .55], inn = tile ? [.26, .74] : [.5, .88];
+        w.animate([{ transform: "translateY(-50%) scale(1)", opacity: 1 }, { opacity: 1, offset: out[0] }, { opacity: 0, offset: out[1] },
+          { transform: "translateY(-50%) scale(" + k2.toFixed(3) + ")", opacity: 0 }], { duration: dur, delay: delay, easing: ease, fill: "both" });
+        c.animate([{ opacity: 0 }, { opacity: 0, offset: inn[0] }, { opacity: 1, offset: inn[1] }, { opacity: 1 }],
+          { duration: dur, delay: delay, easing: ease, fill: "both" });
+        g.animate(box, { duration: dur, delay: delay, easing: ease, fill: "both" }).onfinish = function () {
+          land(f);
+          g.remove();
+          if (--left === 0) { inFlight = null; [].forEach.call(topBox.querySelectorAll(".gone"), function (x) { x.classList.remove("gone"); }); }
+        };
+      });
+    };
     var reveal = function () {
       if (!intro()) return;
       try { sessionStorage.setItem("sbTf", "1"); } catch (err) { /* asks again next time */ }
       // from here the page scrolls normally, and Back from a tour returns to the same spot in the list
       if ("scrollRestoration" in history) history.scrollRestoration = "auto";
       clearTimeout(bgTimer);
-      html.classList.remove("tf-dark");
-      // the page's full-screen photo stays hidden from here on (the sentence takes the top), so the header fades
-      // to its look on white, not the see-through one it has over a photo
+      warm();
+      front();
+      var still = calmDest || !Element.prototype.animate;
+      var fl = still ? [] : flights(), ghosts = fl.length ? lift(fl) : [];
+      inFlight = fl.length ? {
+        who: fl.some(function (f) { return f.key === "who"; }), len: fl.some(function (f) { return f.key === "len"; }),
+        month: fl.some(function (f) { return f.key === "month"; }),
+        words: fl.filter(function (f) { return f.key.indexOf("w:") === 0; }).map(function (f) { return f.key.slice(2); })
+      } : null;
+      var curtain = still ? null : hang();
+      // underneath, the page is the planner from this moment. The page's full-screen photo stays hidden (the
+      // planner takes the top), so the header changes to its look on white, not the see-through one over a photo.
+      html.classList.add("tf-fading");
+      html.classList.remove("tf-intro", "tf-dark");
+      html.classList.add("tf-after");
       body.classList.remove("over-photo");
-      var settle = function () {
-        var y0 = topBox.getBoundingClientRect().top;
-        html.classList.remove("tf-intro");
-        html.classList.add("tf-after");
-        window.scrollTo({ top: 0, behavior: "instant" });
-        var y1 = topBox.getBoundingClientRect().top;
-        if (!calmDest && Math.abs(y0 - y1) > 1) {
-          topBox.style.transition = "none";
-          topBox.style.transform = "translateY(" + (y0 - y1).toFixed(1) + "px)";
-          void topBox.offsetWidth;
-          topBox.style.transition = "transform .9s cubic-bezier(.2, .7, .2, 1)";
-          topBox.style.transform = "";
-        }
-        listBox.classList.add("tl-in");
-        drawn = true;
-      };
-      if (calmDest) settle(); else setTimeout(settle, 520);
+      if (wordsBox) wordsBox.scrollLeft = 0;   // the moments' row at its start (before the pills aim at their boxes)
+      window.scrollTo({ top: 0, behavior: "instant" });
+      // the fields start empty where an answer is on its way to them (a drop-down shows nothing, not "Anyone")
+      selWho.value = inFlight && inFlight.who ? "-1" : String(s.who);
+      selLen.value = inFlight && inFlight.len ? "-1" : String(s.len);
+      selWho.closest(".tp-sel").classList.toggle("tp-wait", !!(inFlight && inFlight.who));
+      selLen.closest(".tp-sel").classList.toggle("tp-wait", !!(inFlight && inFlight.len));
+      // the slider waits at the month the pill is bringing (the label already says it, hidden until the pill lands)
+      planSl.set(slV());
+      planSl.wait(!!(inFlight && inFlight.month));
+      anyBtn.setAttribute("aria-pressed", s.month < 0 ? "true" : "false");
+      wBtns.forEach(function (b) {
+        var w = b.getAttribute("data-w");
+        b.setAttribute("aria-pressed", s.love.indexOf(w) >= 0 && !(inFlight && inFlight.words.indexOf(w) >= 0) ? "true" : "false");
+      });
+      if (!still) tp.classList.add("tp-in");   // (the list is already in order: it was sorted after every answer)
+      if (ghosts.length) fly(fl, ghosts);
+      if (curtain) {
+        // lift: the sentence's other words and its question fade quickly, leaving the answers' pills; then the dark
+        // and the photos dissolve, uncovering the planner, while the pills set off
+        curtain.lastChild.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-out", fill: "forwards" });
+        curtain.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, delay: 200, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" })
+          .onfinish = function () { unhang(curtain); };
+      }
+      setTimeout(function () { html.classList.remove("tf-fading"); }, 1000);
     };
-    if (showBtn) showBtn.addEventListener("click", reveal);
+    // "Show my tours" is a point on the path: Back brings the sentence back, with its answers, and Forward the
+    // list again. The sentence's own point is marked, so only coming back to it brings it back (a Back from the
+    // menu or a place's card shown over the list leaves the list as it is).
+    var unreveal = function () {
+      if (intro()) return;
+      html.classList.remove("tf-after", "tf-fading");
+      html.classList.add("tf-intro", "tf-dark");
+      body.classList.add("over-photo");
+      tp.classList.remove("tp-in");
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      window.scrollTo({ top: 0, behavior: "instant" });
+      draw(-1);
+      front();
+      bgShow(s.love[0] || data.words[0]);
+      cycle();
+    };
+    if (intro()) { try { history.replaceState({ sbTf: "sentence" }, ""); } catch (err) { /* Back leaves the page */ } }
+    if (showBtn) showBtn.addEventListener("click", function () {
+      if (!intro()) return;
+      reveal();
+      try { history.pushState({ sbTf: "list" }, ""); } catch (err) { /* Back leaves the page */ }
+    });
+    window.addEventListener("popstate", function (e) {
+      var st = e.state && e.state.sbTf;
+      if (st === "sentence") unreveal();
+      else if (st === "list" && intro()) reveal();
+    });
 
-    // the old "Day tours" link: start on a single day
+    // the old "Day tours" link: straight to the day trips
     var dayTrips = function () {
       if (location.hash !== "#wildlife") return false;
-      s.len = 0;
-      if (step === 2) step = 3;
+      tab = 1;
       return true;
     };
     var jump = dayTrips();
     draw(-1);
+    front();
     if (intro()) {
       window.scrollTo({ top: 0, behavior: "instant" });
       bgShow(s.love[0] || data.words[0]);
       cycle();
     }
-    // arriving on #wildlife or #find (from "Want it all?" or the retired mix page): open right there, past the
-    // photo at the top (a jump, not the smooth scroll, as with any link to a spot on a page). The full-screen
-    // sentence is already at the top, so it needs no jump.
-    var land = jump ? listBox : location.hash === "#find" && !intro() ? topBox : null;
-    if (land) land.scrollIntoView({ block: "start", behavior: "instant" });
-    window.addEventListener("hashchange", function () { if (dayTrips()) { reveal(); draw(-1); listBox.scrollIntoView(); } });
+    // arriving on #wildlife, #planner or #find (from "Want it all?" or the retired mix page): open right there (a
+    // jump, not the smooth scroll, as with any link to a spot on a page). The full-screen sentence is already at
+    // the top, so it needs no jump.
+    if (!intro() && (jump || location.hash === "#planner")) tp.scrollIntoView({ block: "start", behavior: "instant" });
+    window.addEventListener("hashchange", function () {
+      if (!dayTrips()) return;
+      drawList();
+      if (intro()) reveal();
+      tp.scrollIntoView();
+    });
   });
 
   // ---- contact form: a sentence from the tour finder (?trip=…&tour=…), or ?mix=… from old links to the retired mix page, is
@@ -2404,35 +3260,242 @@
     }
   });
 
-  // ---- guests' words ("::: band guests" around {{testimonials}}, on the home and About pages): one review at a
-  // time, large, with arrows and "01 / 05". It moves on by itself every few seconds, but only while it is on
-  // screen and the pointer isn't resting on it (and never for people who asked for less motion).
+  // ---- guests' words ("::: band guests" around {{testimonials}}, on the home and About pages; build.py
+  // testimonials): one review at a time, large. Under it every guest's face in a row, newest trip first:
+  // pointing at a face (or tapping it) brings that guest's words into the middle, and the arrows or the
+  // keyboard's arrow keys step along. "Families / Couples / Friends" keep only those guests. It opens on a
+  // random guest and moves on by itself every 8 s to another random one (each guest once before any comes
+  // round again) while on screen and nobody is pointing at it; the row glides to the new face. Once someone
+  // picks a face, an arrow or a filter it stays where they put it. Nothing moves by itself for people who
+  // asked for less motion. Only the arrows and the moving-on scroll the row (pointing never does: the faces
+  // would slide under the mouse).
   d.querySelectorAll(".guests .quotes").forEach(function (box) {
-    var qs = [].slice.call(box.querySelectorAll(".quote")), n = qs.length, i = 0, timer = 0, seen = true, calm = calmMotion();
-    if (n < 2) return;
-    var arrowSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
-    var pad2 = function (k) { return (k < 10 ? "0" : "") + k; };
+    var gw = box.closest(".gw"), nav = gw && gw.querySelector(".gw-nav"), row = nav && nav.querySelector(".gw-faces");
+    var qs = [].slice.call(box.querySelectorAll(".quote")), n = qs.length, i = 0, peek = 0, anim = 0, bag = [];
+    var seen = true, held = false, over = false, calm = calmMotion();
+    if (n < 2 || !row) return;
     box.classList.add("ab-q");
-    var nav = d.createElement("div");
-    nav.className = "ab-qnav";
-    nav.innerHTML = '<button type="button" class="ab-qprev" aria-label="Previous review">' + arrowSvg + '</button>' +
-      '<span class="ab-qn" aria-live="polite"></span><button type="button" class="ab-qnext" aria-label="Next review">' + arrowSvg + "</button>";
-    box.parentNode.insertBefore(nav, box.nextSibling);
-    var num = nav.querySelector(".ab-qn");
-    var show = function (k) {
-      i = (k + n) % n;
-      qs.forEach(function (q, j) { q.classList.toggle("on", j === i); q.setAttribute("aria-hidden", j === i ? "false" : "true"); });
-      num.textContent = pad2(i + 1) + " / " + pad2(n);
+    gw.classList.add("gw-js");
+    var faces = [].slice.call(row.querySelectorAll(".gw-f")), marks = [].slice.call(row.querySelectorAll(".gw-yr"));
+    var pills = [].slice.call(gw.querySelectorAll(".gw-who button"));
+    var faceOf = function (k) { return faces.filter(function (f) { return +f.getAttribute("data-i") === k; })[0]; };
+    var list = qs.map(function (q, k) { return k; });   // the guests the filter lets through, in row order
+    // the row's own glide: eased in and out, longer for longer trips (0.45 to 1.5 s), so a jump across the
+    // years reads as the faces sweeping past rather than a snap. A finger on the row stops it at once.
+    var glide = function (x) {
+      cancelAnimationFrame(anim);
+      var from = row.scrollLeft, to = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, x)), dist = to - from, t0 = 0;
+      if (calm || Math.abs(dist) < 1) { row.scrollLeft = to; return; }
+      var dur = Math.min(1500, 450 + Math.abs(dist) * 0.3);
+      var ease = function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+      var frame = function (now) {
+        if (!t0) t0 = now;
+        var t = Math.min(1, (now - t0) / dur);
+        row.scrollLeft = from + dist * ease(t);
+        if (t < 1) anim = requestAnimationFrame(frame);
+      };
+      anim = requestAnimationFrame(frame);
     };
-    var auto = function () { clearTimeout(timer); if (!calm && seen) timer = setTimeout(function () { show(i + 1); auto(); }, 8000); };
-    nav.querySelector(".ab-qprev").addEventListener("click", function () { show(i - 1); auto(); });
-    nav.querySelector(".ab-qnext").addEventListener("click", function () { show(i + 1); auto(); });
-    box.addEventListener("mouseenter", function () { clearTimeout(timer); });
-    box.addEventListener("mouseleave", auto);
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver(function (es) { seen = es[0].isIntersecting; if (seen) auto(); else clearTimeout(timer); }).observe(box);
+    var centre = function (f, smooth) {
+      if (!f || row.scrollWidth <= row.clientWidth + 2) return;
+      var x = f.offsetLeft + f.offsetWidth / 2 - row.clientWidth / 2;
+      if (smooth) glide(x); else { cancelAnimationFrame(anim); row.scrollLeft = x; }
+    };
+    // on a tour page, the guests whose trip was close to this tour (build.py tour_guests, "tours" column)
+    var near = faces.filter(function (f) { return f.hasAttribute("data-near"); }).map(function (f) { return +f.getAttribute("data-i"); });
+    var mix = function (a) {
+      for (var x = a.length - 1; x > 0; x--) { var y = Math.floor(Math.random() * (x + 1)), c = a[x]; a[x] = a[y]; a[y] = c; }
+      return a;
+    };
+    // the next random guest: a shuffled round of everyone the filter lets through, then a new round. In the
+    // first round on a tour page the guests close to this tour come first (the bag is taken from the end).
+    var firstRound = true;
+    var pick = function () {
+      if (!bag.length) {
+        bag = mix(list.filter(function (k) { return k !== i; }));
+        if (firstRound && near.length) bag = bag.filter(function (k) { return near.indexOf(k) < 0; }).concat(bag.filter(function (k) { return near.indexOf(k) >= 0; }));
+        firstRound = false;
+      }
+      return bag.length ? bag.pop() : i;
+    };
+    var show = function (k, scroll) {
+      i = k;
+      qs.forEach(function (q, j) { q.classList.toggle("on", j === i); q.setAttribute("aria-hidden", j === i ? "false" : "true"); });
+      faces.forEach(function (f) {
+        var on = +f.getAttribute("data-i") === i;
+        f.classList.toggle("on", on);
+        f.tabIndex = on ? 0 : -1;
+        if (on) f.setAttribute("aria-current", "true"); else f.removeAttribute("aria-current");
+      });
+      if (scroll) centre(faceOf(i), true);
+    };
+    var step = function (by) {
+      var p = list.indexOf(i), m = list.length;
+      show(list[p < 0 ? 0 : ((p + by) % m + m) % m], true);
+    };
+    // the moving-on runs off the small line under the guest (.gw-clock), which fills in 8 s: when it is full the
+    // next guest comes. Pointing at the quote or the row, or the section being off screen, pauses the line (and
+    // so the clock). Once someone picks a face, an arrow or a filter, or swipes, the line fades away.
+    var clock = gw.querySelector(".gw-clock"), fill = clock && clock.firstElementChild;
+    var pause = function () { if (clock) clock.classList.toggle("paused", over || !seen); };
+    var auto = function () {   // the line starts again from empty
+      if (!fill || calm || held) return;
+      clock.classList.remove("go");
+      void fill.offsetWidth;
+      clock.classList.add("go");
+      pause();
+    };
+    if (fill) fill.addEventListener("animationend", function () { if (!held) { show(pick(), true); auto(); } });
+    var hold = function () { held = true; gw.classList.add("gw-held"); if (clock) clock.classList.remove("go"); };
+    // phones: the row is wider than the screen and has no arrows, so a line under it says "Swipe to see all
+    // 58 guests" and the row peeks once (a little way along and back) when it first comes fully into view.
+    // Both stop as soon as the guest swipes the row, which also stops the moving-on.
+    var hint = gw.querySelector(".gw-swipe"), hintN = hint && hint.querySelector("b"), swiped = false;
+    var fits = function () { return row.scrollWidth <= row.clientWidth + 2; };
+    var sayHint = function () {
+      row.classList.toggle("can-drag", !fits());
+      if (!hint) return;
+      if (hintN) hintN.textContent = list.length;
+      hint.hidden = fits();
+    };
+    var touched = function () { if (swiped) return; swiped = true; gw.classList.add("gw-swiped"); hold(); };
+    row.addEventListener("touchstart", function () { cancelAnimationFrame(anim); touched(); }, { passive: true });
+    row.addEventListener("wheel", function (e) { if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { cancelAnimationFrame(anim); touched(); } }, { passive: true });
+    // computers: the row can be dragged with the mouse like a finger swipes it: press, pull sideways, let go, and it
+    // coasts to a stop. A press that hardly moves (under 6px) is still a click on a face. The click that ends a real
+    // drag picks nothing, and resting on a face shows nobody while the row is moving under the mouse.
+    var drag = null, dragged = false, movedAt = -1e9;   // (when a drag or its coast last moved the row)
+    row.addEventListener("pointerdown", function (e) {
+      if (e.pointerType !== "mouse" || e.button !== 0 || fits()) return;
+      cancelAnimationFrame(anim);
+      drag = { x: e.clientX, left: row.scrollLeft, id: e.pointerId, pts: [[e.timeStamp, e.clientX]] };
+      dragged = false;
+    });
+    row.addEventListener("pointermove", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var dx = e.clientX - drag.x;
+      if (!dragged) {
+        if (Math.abs(dx) < 6) return;
+        dragged = true;
+        clearTimeout(peek);
+        try { row.setPointerCapture(drag.id); } catch (err) { /* follows the mouse while it is over the row */ }
+        gw.classList.add("gw-dragging");
+        touched();
+      }
+      row.scrollLeft = drag.left - dx;
+      movedAt = e.timeStamp;
+      drag.pts.push([e.timeStamp, e.clientX]);
+      if (drag.pts.length > 8) drag.pts.shift();
+    });
+    var letGo = function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var pts = drag.pts, last = pts[pts.length - 1];
+      drag = null;
+      gw.classList.remove("gw-dragging");
+      if (!dragged) return;
+      // the speed of the last tenth of a second of the drag (none if the mouse had stopped), then a soft coast
+      var recent = pts.filter(function (p) { return last[0] - p[0] <= 100; }), first = recent[0];
+      var v = last[0] > first[0] && e.timeStamp - last[0] < 80 ? -(last[1] - first[1]) / (last[0] - first[0]) : 0;   // px a ms
+      if (calm || Math.abs(v) < 0.05) return;
+      v = Math.max(-4, Math.min(4, v));
+      var t0 = 0;
+      var coast = function (now) {
+        if (t0) { var dt = Math.min(40, now - t0); row.scrollLeft += v * dt; v *= Math.pow(0.94, dt / 16); movedAt = now; }
+        t0 = now;
+        if (Math.abs(v) > 0.02) anim = requestAnimationFrame(coast);
+      };
+      anim = requestAnimationFrame(coast);
+    };
+    row.addEventListener("pointerup", letGo);
+    row.addEventListener("pointercancel", letGo);
+    row.addEventListener("click", function (e) { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+    row.addEventListener("dragstart", function (e) { e.preventDefault(); });   // (no ghost picture of a face)
+    if (!calm && "IntersectionObserver" in window && window.matchMedia("(max-width: 760px)").matches) {
+      var nudge = new IntersectionObserver(function (es) {
+        if (!es[0].isIntersecting) return;
+        nudge.disconnect();
+        setTimeout(function () {
+          if (swiped || fits()) return;
+          var x = row.scrollLeft, there = x + 76 <= row.scrollWidth - row.clientWidth ? 76 : -76;
+          glide(x + there);
+          setTimeout(function () { if (!swiped) glide(x); }, 750);
+        }, 600);
+      }, { threshold: 0.95 });
+      nudge.observe(row);
     }
-    show(0);
+    // a new width (a phone turned sideways) puts the chosen face back in the middle, unless the guest has been
+    // swiping (a phone's address bar coming and going also fires resize, but without changing the row's width)
+    var rowW = row.clientWidth;
+    window.addEventListener("resize", function () {
+      sayHint();
+      if (row.clientWidth !== rowW) { rowW = row.clientWidth; if (!swiped) centre(faceOf(i), false); }
+    });
+    nav.querySelector(".ab-qprev").addEventListener("click", function () { hold(); step(-1); });
+    nav.querySelector(".ab-qnext").addEventListener("click", function () { hold(); step(1); });
+    faces.forEach(function (f) {
+      var k = +f.getAttribute("data-i");
+      f.addEventListener("click", function () { hold(); show(k, false); });
+      // a mouse resting on a face for a moment shows that guest (passing over the row doesn't flick through them);
+      // that is the visitor choosing too, so the moving-on stops like it does for a click
+      f.addEventListener("mouseenter", function () {
+        clearTimeout(peek);
+        if (window.matchMedia("(hover: hover)").matches) peek = setTimeout(function () { if (k !== i && !drag && performance.now() - movedAt > 150) { hold(); show(k, false); } }, 160);
+      });
+      f.addEventListener("mouseleave", function () { clearTimeout(peek); });
+    });
+    row.addEventListener("keydown", function (e) {
+      var by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!by) return;
+      e.preventDefault();
+      hold();
+      step(by);
+      var f = faceOf(i);
+      if (f) f.focus({ preventScroll: true });
+    });
+    // "Everyone / Families / ...": keep only those guests. On a tour page one may start pressed (build.py), and
+    // the heading above says who the shown guests are ("Families who travelled with us").
+    var title = gw.parentNode.querySelector(".gw-title");
+    var only = function (b) {
+      var who = b.getAttribute("data-who");
+      pills.forEach(function (p) { p.setAttribute("aria-pressed", p === b ? "true" : "false"); });
+      if (title && b.getAttribute("data-title")) title.textContent = b.getAttribute("data-title");
+      list = [];
+      faces.forEach(function (f) {
+        var ok = !who || (who === "near" ? f.hasAttribute("data-near") : f.getAttribute("data-who") === who);
+        f.hidden = !ok;
+        if (ok) list.push(+f.getAttribute("data-i"));
+      });
+      // a year mark stays only if a face of that year is still showing
+      marks.forEach(function (m) {
+        var el = m.nextElementSibling, any = false;
+        while (el && !el.classList.contains("gw-yr")) { if (!el.hidden) any = true; el = el.nextElementSibling; }
+        m.hidden = !any;
+      });
+      bag = [];
+    };
+    pills.forEach(function (b) {
+      b.addEventListener("click", function () {
+        hold();
+        only(b);
+        if (list.indexOf(i) < 0) { cancelAnimationFrame(anim); row.scrollLeft = 0; show(list[0], false); } else centre(faceOf(i), false);
+        sayHint();
+      });
+    });
+    var pressed = pills.filter(function (p) { return p.getAttribute("aria-pressed") === "true"; })[0];
+    if (pressed && pressed !== pills[0]) only(pressed);
+    [box, nav].forEach(function (el) {
+      el.addEventListener("mouseenter", function () { over = true; pause(); });
+      el.addEventListener("mouseleave", function () { over = false; pause(); });
+    });
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (es) { seen = es[0].isIntersecting; pause(); }).observe(box);
+    }
+    // a different guest first on each visit (on a tour page, one whose trip was close to this tour if any are shown)
+    var first = near.filter(function (k) { return list.indexOf(k) >= 0; });
+    if (!first.length) first = list;
+    show(first[Math.floor(Math.random() * first.length)], false);
+    centre(faceOf(i), false);
+    sayHint();
     auto();
   });
 
@@ -2454,7 +3517,7 @@
       d.querySelectorAll(".band .wrap > .kicker, .band .wrap > h2, .band .wrap > p, .intro-text > *, .ia-photo, .tg-intro > *, .tw-inner > *, .partners")
         .forEach(function (el) { if (!skip(el)) rv.push(el); });
       // (the reviews shown one at a time rise in as one block: their hidden ones must stay hidden)
-      d.querySelectorAll(".quotes.ab-q, .ab-qnav").forEach(function (el) { rv.push(el); });
+      d.querySelectorAll(".gw-who, .quotes.ab-q, .gw-clock, .ab-qnav, .gw-swipe, .gw-rate").forEach(function (el) { rv.push(el); });
       d.querySelectorAll(".band .grid, .stats .wrap, .quotes:not(.ab-q)").forEach(function (g) {
         if (skip(g)) return;
         [].forEach.call(g.children, function (el, n) { el.style.setProperty("--rv-delay", Math.min(n, 5) * 0.08 + "s"); rv.push(el); });
@@ -2479,6 +3542,8 @@
         var a = e.target.closest && e.target.closest('a[href^="#"]'), to = a && a.getAttribute("href").length > 1 && d.querySelector(a.getAttribute("href"));
         if (!to) return;
         e.preventDefault();
+        // (a point on the path, as a plain link to a spot on the page would be: Back returns here)
+        if (location.hash !== a.getAttribute("href")) { try { history.pushState(null, "", a.getAttribute("href")); } catch (err) { /* still goes */ } }
         var hdr = d.querySelector(".site-header");
         lenis.scrollTo(to, { offset: -(hdr ? hdr.offsetHeight : 0), duration: 1.4 });
       });
@@ -2626,6 +3691,20 @@
   };
   var hasMailKey = function () { return !!cfg.key && cfg.key.indexOf("PASTE") !== 0; };
   var canSend = function () { return hasMailKey() || !!cfg.api; };
+  // a copy of the site on this computer (or on the Wi-Fi, for a phone test) is a sandbox: letters and forms play out
+  // in full, but nothing is ever sent, so test letters never reach the inquiry box, the team's phones or the Gmail
+  var sandbox = location.protocol === "file:" ||
+    /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/
+      .test(location.hostname);
+  // (the debug page, sketches/letter-send, sets SBSandbox.failNext to watch a failed send come back)
+  if (sandbox) window.SBSandbox = { failNext: false };
+  var pretendSend = function () {
+    var fail = window.SBSandbox.failNext;
+    window.SBSandbox.failNext = false;
+    return new Promise(function (ok, no) {
+      setTimeout(function () { if (fail) no(new Error("sandbox: failed on purpose")); else ok(true); }, 1400);
+    });
+  };
   var postJson = function (url, data) {
     return fetch(url, {
       method: "POST",
@@ -2637,6 +3716,7 @@
     });
   };
   var sendInquiry = function (data) {
+    if (sandbox) { if (window.console) console.info("Sandbox: not sent", data); return pretendSend(); }
     var ways = [];
     if (cfg.api) ways.push(postJson(cfg.api, data));
     if (hasMailKey()) {
@@ -2677,7 +3757,8 @@
       button.disabled = true;
       say("", "Sending…");
       sendInquiry(data).then(function () {
-        say("ok", "Thank you! We’ve received your request and will reply within 24 hours.");
+        say("ok", "Thank you! We’ve received your request and will reply within 24 hours." +
+          (sandbox ? " (Sandbox: this copy of the site is on your computer, so nothing was really sent.)" : ""));
         form.reset();
       }).catch(function () {
         say("err", "Sorry, something went wrong. " + contactHtml());
@@ -2715,7 +3796,17 @@
     var base = (done.querySelector("a[href$='/tours/']") || { getAttribute: function () { return "/tours/"; } })
       .getAttribute("href").replace(/\/tours\/$/, "");
     var M = data.months, words = data.words;
-    var WHO = ["On my own", "A couple", "A family with kids", "A group of friends"];
+    // what they'd love: the tour finder's moments (build.py moments), each with its words in the letter, its
+    // button, and the category word it stands in for in old links
+    var MO = data.mo || {};
+    var moSay = function (k) { return MO[k] ? MO[k][0] : k; };
+    var chipOf = function (k) { return MO[k] ? MO[k][1] : k; };
+    var fromWord = function (w) {
+      if (words.indexOf(w) >= 0) return w;
+      for (var k = 0; k < words.length; k++) if (MO[words[k]] && MO[words[k]][2] === w) return words[k];
+      return null;
+    };
+    var WHO = ["On my own", "A couple", "A family with kids", "A group of friends", "A family with our parents"];
     // the steps, in the order of the letter; the email and number blanks share one step
     var ORDER = ["who", "country", "when", "len", "love", "contact", "ps", "name"];
     var STEP = { email: "contact", phone: "contact" };
@@ -2738,48 +3829,54 @@
     var how = function () { return calmMotion() ? "auto" : "smooth"; };
     var emailOk = function (v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); };
     var MAXD = 30;
+    // where the days slider starts before it is answered: the tour's own length on a tour page, else 10
+    var D0 = data.days >= 1 && data.days <= MAXD ? Math.round(data.days) : 10;
 
     // the answers. month: -1 not answered, 0-11, 12 "not sure yet"; days: 0 not answered, else 1-30 (nights are one
     // fewer); a and c: adults and children (asked for families and groups); any: "Surprise us"; psSeen: the P.S. step
     // was passed (it may stay empty)
     var fresh = function () {
-      return { who: -1, a: 2, c: 0, country: "", month: -1, date: "", days: 0, love: [], any: false, tour: "",
+      return { who: -1, a: 2, c: 0, country: "", month: -1, part: -1, date: "", days: 0, love: [], any: false, tour: "",
         email: "", phone: "", ps: "", name: "", psSeen: false };
     };
     var s = fresh();
     s.tour = data.tour || "";
-    var counts = function () { s.a = s.who === 0 ? 1 : s.who === 3 ? 4 : 2; s.c = s.who === 2 ? 2 : 0; };
-    // the tour finder's lengths (a single day, about a week, 10 to 12 days, two weeks or more) as days, and back
-    var LEN_DAYS = [1, 7, 11, 14];
-    var lenOf = function (n) { return n < 1 ? -1 : n === 1 ? 0 : n <= 8 ? 1 : n <= 13 ? 2 : 3; };
+    var counts = function () { s.a = s.who === 0 ? 1 : s.who === 3 || s.who === 4 ? 4 : 2; s.c = s.who === 2 ? 2 : 0; };
+    // the tour finder's lengths (a single day, 4 to 6 days, about a week, 10 to 12 days, two weeks or more) as days, and back
+    var LEN_DAYS = [1, 5, 7, 11, 14];
+    var lenOf = function (n) { return n < 1 ? -1 : n === 1 ? 0 : n <= 6 ? 1 : n <= 8 ? 2 : n <= 13 ? 3 : 4; };
     var KEY = "sbLetter", hadFinder = false;
     try {
       var tf = JSON.parse(sessionStorage.getItem("sbTfS") || "null");
       if (tf) {
-        hadFinder = true;
-        if (tf.who >= 0 && tf.who < 4) { s.who = tf.who; counts(); }
-        if (tf.len >= 0 && tf.len < 4) s.days = LEN_DAYS[tf.len];
+        hadFinder = tf.who >= 0 || tf.len >= 0 || !!(tf.love && tf.love.length);   // (a category page may keep only the part of the month)
+        if (tf.who >= 0 && tf.who < WHO.length) { s.who = tf.who; counts(); }
+        if (tf.len >= 0 && tf.len < LEN_DAYS.length) s.days = LEN_DAYS[tf.len];
         if (tf.love && tf.love.filter) s.love = tf.love.filter(function (w) { return words.indexOf(w) >= 0; });
+        if (tf.part >= 0 && tf.part <= 2) s.part = tf.part;
       }
     } catch (err) { /* start empty */ }
     var m0 = getMonth();
     if (m0 !== null) s.month = m0 >= 0 && m0 < 12 ? m0 : m0 === -1 ? 12 : -1;
+    if (!(s.month >= 0 && s.month < 12)) s.part = -1;   // (early, mid or late only goes with a month)
     var draft = null;
     try { draft = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (err) { draft = null; }
     if (draft && draft.s) {
       var o = draft.s;
       var whole = function (v, lo, hi) { return typeof v === "number" && v >= lo && v <= hi && v === Math.round(v); };
       var str = function (v, n) { return typeof v === "string" ? v.slice(0, n) : null; };
-      if (whole(o.who, -1, 3)) s.who = o.who;
+      if (whole(o.who, -1, WHO.length - 1)) s.who = o.who;
       if (whole(o.a, 1, 40)) s.a = o.a;
       if (whole(o.c, 0, 20)) s.c = o.c;
       if (whole(o.month, -1, 12)) s.month = o.month;
+      s.part = whole(o.part, 0, 2) && s.month >= 0 && s.month < 12 ? o.part : -1;
       if (typeof o.date === "string" && /^\d{4}-\d\d-\d\d$/.test(o.date) && o.date >= todayIso) s.date = o.date;
       if (whole(o.days, 0, MAXD)) s.days = o.days;
       if (o.love && o.love.filter) s.love = o.love.filter(function (w) { return words.indexOf(w) >= 0; });
       s.any = o.any === true;
       s.psSeen = o.psSeen === true;
-      if (typeof o.tour === "string" && (o.tour === "" || data.tours.indexOf(o.tour) >= 0)) s.tour = o.tour;
+      // (on a tour page that page's tour stays: a draft started on another page mustn't swap it)
+      if (!data.tour && typeof o.tour === "string" && (o.tour === "" || data.tours.indexOf(o.tour) >= 0)) s.tour = o.tour;
       [["country", 80], ["email", 120], ["phone", 40], ["ps", 2000], ["name", 80]].forEach(function (f) {
         var v = str(o[f[0]], f[1]);
         if (v !== null) s[f[0]] = v;
@@ -2789,10 +3886,10 @@
     // the trip words of old links to the retired mix page (?mix=)
     if (window.URLSearchParams && location.search) {
       var qs = new URLSearchParams(location.search), qt = qs.get("tour"), mix = qs.get("mix"), trip = qs.get("trip");
-      if (qt && data.tours.indexOf(qt) >= 0) s.tour = qt;
+      if (qt && !data.tour && data.tours.indexOf(qt) >= 0) s.tour = qt;
       if (mix) mix.split(",").forEach(function (w) {
-        w = w.trim().toLowerCase();
-        if (words.indexOf(w) >= 0 && s.love.indexOf(w) < 0) s.love.push(w);
+        w = fromWord(w.trim().toLowerCase());
+        if (w && s.love.indexOf(w) < 0) s.love.push(w);
       });
       if (trip && !hadFinder && !s.ps) s.ps = trip.slice(0, 400);
     }
@@ -2859,10 +3956,15 @@
       if (s.who === 2) return "a family of " + num(s.a + s.c) + (s.c ? " (" + num(s.a) + (s.a === 1 ? " adult, " : " adults, ") +
         num(s.c) + (s.c === 1 ? " child)" : " children)") : "");
       if (s.who === 3) return "a group of " + num(s.a) + " friends";
+      if (s.who === 4) return "a family of " + num(s.a + s.c) + (s.c ? " (" + num(s.a) + " adults, " + num(s.c) +
+        (s.c === 1 ? " child)" : " children)") : "") + ", with our parents";
       return "";
     };
+    // the month, with which part of it when the slider said so: "late December 2026"
+    var THIRDS = ["early", "mid", "late"];
+    var monthText = function () { return (s.part >= 0 ? THIRDS[s.part] + " " : "") + M[s.month] + " " + year(s.month); };
     var whenText = function () {
-      return s.date ? "arriving on " + fmtDate(s.date) : s.month === 12 ? "sometime soon" : s.month >= 0 ? "in " + M[s.month] + " " + year(s.month) : "";
+      return s.date ? "arriving on " + fmtDate(s.date) : s.month === 12 ? "sometime soon" : s.month >= 0 ? "in " + monthText() : "";
     };
     var nightsText = function (n) { return n === 1 ? "a single day" : n + " days and " + (n - 1) + (n === 2 ? " night" : " nights"); };
     var lenText = function () { return s.days > 0 ? "for " + nightsText(s.days) : ""; };
@@ -2874,7 +3976,7 @@
       return +a[2] + (sameM ? "" : " " + M[+a[1] - 1] + (sameY ? "" : " " + a[0])) + " – " + +b[2] + " " + M[+b[1] - 1] + " " + b[0];
     };
     var loveText = function () {
-      var w = s.love.length === words.length ? ["a bit of everything"] : s.love.slice();
+      var w = s.love.length === words.length ? ["a bit of everything"] : s.love.map(moSay);
       if (s.any) w.push(w.length ? "whatever else you’d suggest" : "whatever you’d suggest");
       return andList(w);
     };
@@ -2904,7 +4006,7 @@
       try {
         sessionStorage.setItem(KEY, JSON.stringify({ s: s }));
         // the tour finder on /tours/ shows the same answers
-        sessionStorage.setItem("sbTfS", JSON.stringify({ who: s.who, len: lenOf(s.days), love: s.love }));
+        sessionStorage.setItem("sbTfS", JSON.stringify({ who: s.who, len: lenOf(s.days), love: s.love, part: s.month >= 0 && s.month < 12 ? s.part : -1 }));
       } catch (err) { /* not kept */ }
     };
 
@@ -2948,6 +4050,20 @@
     var chips = function (q, list) {
       return '<div class="lt-chips at-' + q + '" role="group" aria-label="Answers">' + list.map(function (o, i) { return chip(o[0], i, o[1], o[2], o[3]); }).join("") + "</div>";
     };
+    // what they'd love: square photo boxes, as in the tour finder (its .tp-w look: the name in white capitals over
+    // the photo, a light blue frame and tick when picked), and "Surprise us" as a box of its own
+    var loveBoxes = function () {
+      var box = function (i, label, on, photo) {
+        var p = photo && photo[0];
+        return '<button type="button" class="tp-w lt-mo' + (p ? "" : " lt-any") + '" data-i="' + i + '" aria-pressed="' + on + '"><span class="tp-av">' +
+          (p ? '<img src="' + escHtml(base + p) + '" alt=""' + (photo[1] ? ' style="object-position:' + escHtml(photo[1]) + '"' : "") + ">"
+            : '<span class="lt-any-q" aria-hidden="true">?</span>') + '</span><span class="tp-wl">' + escHtml(label) +
+          (p ? "" : '<span class="lt-any-s">We’ll pick the best of Sri Lanka for you</span>') + "</span></button>";
+      };
+      return '<div class="lt-chips at-love" role="group" aria-label="Answers">' +
+        words.map(function (w, i) { return box(i, chipOf(w), s.love.indexOf(w) >= 0, data.photos && data.photos[w]); }).join("") +
+        box(words.length, "Surprise us", s.any, null) + "</div>";
+    };
     var stepper = function (k, label, v, fewer, more) {
       return '<div class="lt-count"><span class="lt-count-l">' + label + '</span><button type="button" class="lt-pm" data-k="' + k +
         '" data-d="-1" aria-label="' + fewer + '">−</button><output aria-live="polite">' + v + '</output><button type="button" class="lt-pm" data-k="' +
@@ -2967,11 +4083,12 @@
     };
     var fill = function (q) {
       var k = ORDER.indexOf(q), html = "";
+      if (cal) calShut(false);   // (the arrival date's calendar, below)
       qEl.textContent = Q[q];
       stepEl.textContent = k >= 0 ? (k + 1) + " of " + ORDER.length : "";
       if (q === "who") {
         html = chips(q, WHO.map(function (o, i) { return [o, s.who === i]; }));
-        if (s.who === 2) html += '<div class="lt-extra">' + stepper("a", "Adults", s.a, "One adult fewer", "One more adult") +
+        if (s.who === 2 || s.who === 4) html += '<div class="lt-extra">' + stepper("a", "Adults", s.a, "One adult fewer", "One more adult") +
           stepper("c", "Children", s.c, "One child fewer", "One more child") + "</div>";
         if (s.who === 3) html += '<div class="lt-extra">' + stepper("a", "How many of you?", s.a, "One fewer", "One more") + "</div>";
       } else if (q === "country") {
@@ -2979,20 +4096,22 @@
           'enterkeyhint="search" placeholder="Search for your country"></label>' +
           '<div class="lt-chips at-country" role="group" aria-label="Countries">' + countryChips("") + "</div>";
       } else if (q === "when") {
-        html = chips(q, M.map(function (m, i) { return [m.slice(0, 3), !s.date && s.month === i]; }).concat([["Not sure yet", s.month === 12]])) +
-          '<div class="lt-extra"><label class="lt-dt"><span>Know your arrival date?</span><input type="date" min="' + todayIso +
+        // the year as the tour finder's slider (early, mid or late in each month), "Not sure yet" beside it
+        html = '<div class="lt-when"><div class="sl"></div><button type="button" class="tf-c lt-unsure" data-i="12" aria-pressed="' +
+          (s.month === 12) + '">Not sure yet</button></div>' +
+          '<div class="lt-extra"><label class="lt-dt"><span>Know your arrival date?</span><input type="date"' + (s.date ? "" : ' class="empty"') + ' min="' + todayIso +
           '" value="' + escHtml(s.date) + '"></label></div>';
       } else if (q === "len") {
-        var n = s.days || 10;
-        html = '<div class="lt-days"><button type="button" class="lt-pm" data-d="-1" aria-label="One day fewer">−</button>' +
+        var n = s.days || D0;
+        html = (s.date ? '<div class="lt-stay" aria-hidden="true"></div>' : "") +   // (the stay's days: drawStay, below)
+          '<div class="lt-days"><button type="button" class="lt-pm" data-d="-1" aria-label="One day fewer">−</button>' +
           '<p class="lt-days-v" aria-live="polite">' + daysView(n) + '</p><button type="button" class="lt-pm" data-d="1" aria-label="One more day">+</button></div>' +
           '<p class="lt-days-s">' + escHtml(dates(n)) + "</p>" +
           '<input type="range" class="lt-range" min="1" max="' + MAXD + '" step="1" value="' + n + '" aria-label="Number of days" style="--p:' +
           ((n - 1) / (MAXD - 1) * 100).toFixed(1) + '%">' +
           '<p class="lt-range-k" aria-hidden="true"><span>1 day</span><span>' + MAXD + " days</span></p>";
       } else if (q === "love") {
-        html = chips(q, words.map(function (w) { return [cap1(w), s.love.indexOf(w) >= 0, data.photos && data.photos[w]]; })
-          .concat([["Surprise us", s.any]]));
+        html = loveBoxes();
       } else if (q === "tour") {
         html = chips(q, data.tours.map(function (t) { return [t, s.tour === t]; }).concat([["Don’t mention a tour", false]]));
       } else if (q === "contact") {
@@ -3006,9 +4125,67 @@
       }
       pane.className = "lt-pane at-" + q;
       pane.innerHTML = html;
+      ltSl = q === "when" ? whenSlider(pane.querySelector(".lt-when .sl"), M, setWhen) : null;
+      if (ltSl) {
+        ltSl.set(whenV());
+        requestAnimationFrame(function () { if (ltSl) ltSl.redraw(); });   // once the sheet has its width
+      }
+      if (q === "len") {
+        drawStay(false);
+        requestAnimationFrame(function () { if (open === "len") drawStay(false); });   // (the same)
+      }
       err("");
       label();
     };
+    // with an arrival date, the stay as a row of days above the count: a circle a day, the arrival and the last day
+    // light blue on a pale band. Past about two weeks there is no room for every number: the days between turn to
+    // small beads, and only the two ends (and the 1st of a month, where there's room) keep theirs. The weekdays
+    // above (while there's room), the months below. Always one height, so the slider under it never moves.
+    var WKL = "SMTWTFS";
+    var drawStay = function (pop) {
+      var el = pane.querySelector(".lt-stay");
+      if (!el || !s.date) return;
+      var n = s.days || D0, W = Math.max(120, (el.clientWidth || 340) - 28);   // (14px kept free at each side)
+      var cw = Math.min(40, W / n), x0 = 14 + (W - cw * n) / 2, nums = cw >= 23, size = nums ? Math.min(30, Math.floor(cw) - 3) : 28;
+      var x = function (i) { return x0 + (i + .5) * cw; };
+      var px = function (v) { return v.toFixed(1) + "px"; };
+      var html = n > 1 ? '<i class="lt-stay-band" style="left:' + px(x(0) - size / 2) + ";width:" + px(x(n - 1) - x(0) + size) +
+        ";height:" + (nums ? size : 24) + 'px"></i>' : "";
+      var p = s.date.split("-"), lastM = -99, lastMon = -1;
+      for (var i = 0; i < n; i++) {
+        var t = new Date(+p[0], +p[1] - 1, +p[2] + i), dd = t.getDate(), first = dd === 1 && i > 0, end = i === 0 || i === n - 1;
+        var kind = end ? "e" : nums ? "d" : first && x(i) - x(0) >= 26 && x(n - 1) - x(i) >= 26 ? "k" : "b";
+        html += '<span class="lt-stay-d ' + kind + (pop && i === n - 1 ? " new" : "") + '" style="left:' + px(x(i)) +
+          (nums ? ";width:" + size + "px;height:" + size + "px" : "") + '">' + (kind === "b" ? "" : dd) + "</span>";
+        if (nums) html += '<span class="lt-stay-w" style="left:' + px(x(i)) + '">' + WKL.charAt(t.getDay()) + "</span>";
+        // the month at the arrival and at each 1st, where they don't crowd; the last day's too when its month is
+        // still unnamed (a 1st right after the arrival has no room)
+        if ((i === 0 || first || (i === n - 1 && t.getMonth() !== lastMon)) && x(i) - lastM >= 30) {
+          html += '<span class="lt-stay-m' + (i ? " on" : "") + '" style="left:' + px(x(i)) + '">' + M[t.getMonth()].slice(0, 3) + "</span>";
+          lastM = x(i);
+          lastMon = t.getMonth();
+        }
+      }
+      el.innerHTML = html;
+    };
+    // the month step's slider: where its handle sits (the month and its third, or the arrival date's; null for
+    // none yet or "not sure"), and what moving it does (the date box empties: the slider is the answer now)
+    var ltSl = null;
+    var whenV = function () {
+      if (s.date) { var p = s.date.split("-"), day = +p[2]; return (+p[1] - 1) * 3 + (day <= 10 ? 0 : day <= 20 ? 1 : 2); }
+      return s.month >= 0 && s.month < 12 ? s.month * 3 + (s.part >= 0 ? s.part : 1) : null;
+    };
+    var setWhen = function (v) {
+      s.month = Math.floor(v / 3);
+      s.part = v % 3;
+      s.date = "";
+      setMonth(s.month);
+      var dt = pane.querySelector(".lt-dt input"), un = pane.querySelector(".lt-unsure");
+      if (dt) { dt.value = ""; dt.classList.add("empty"); }
+      if (un) un.setAttribute("aria-pressed", "false");
+      draw("when");
+    };
+    window.addEventListener("resize", function () { if (ltSl) ltSl.redraw(); if (open === "len") drawStay(false); });
     // the step's buttons: "Skip" while the P.S. is empty, "Done" on the last step; no "Back" on the first
     var label = function () {
       var k = ORDER.indexOf(open);
@@ -3036,10 +4213,48 @@
       else if (q === "country" && !mobile()) el = pane.querySelector(".lt-find input");
       var typing = el && (el.tagName === "TEXTAREA" || el.type !== "range");
       if (el && mobile() && (el.type === "range" || typing && !tapped)) el = null;
-      if (!el) el = pane.querySelector('.tf-c[aria-pressed="true"]') || pane.querySelector(".tf-c") || nextBtn;
+      if (!el) el = pane.querySelector('.tf-c[aria-pressed="true"], .lt-mo[aria-pressed="true"]') || pane.querySelector(".tf-c, .lt-mo") || nextBtn;
       el.focus({ preventScroll: true });
     };
+    // moving from one step to another in the open letter, the same way every time (Next, Back, a tapped blue word,
+    // the ready step): the step you leave fades out where it stands, and only then does the next one rise softly into
+    // the same place, question and answers together, so two steps never overlap. On computers the question always
+    // sits at one height; on phones the panel eases to the new step's height instead of jumping. (The answers have
+    // no entrance of their own: one movement, one focus point.)
+    var OUT = 140, IN = 320;
+    var turn = function (prev, change) {
+      var was = prev === "ready" ? ready : ask;
+      if (!full || !prev || calmMotion() || !Element.prototype.animate || was.hidden) { change(); return; }
+      var op = +getComputedStyle(was).opacity;   // (a step still coming in fades out from where it had got to)
+      was.getAnimations().forEach(function (a) { a.cancel(); });
+      sheet.querySelectorAll(".lt-ghost").forEach(function (g) { g.remove(); });
+      var sr = sheet.getBoundingClientRect(), r = was.getBoundingClientRect(), h0 = sheet.offsetHeight, ghost = was.cloneNode(true);
+      sheet.getAnimations().forEach(function (a) { a.cancel(); });
+      ghost.removeAttribute("id");
+      [].forEach.call(ghost.querySelectorAll("[id]"), function (x) { x.removeAttribute("id"); });
+      ghost.classList.add("lt-ghost");
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.setAttribute("inert", "");
+      ghost.style.cssText = "position:absolute;z-index:1;margin:0;pointer-events:none;left:" + (r.left - sr.left).toFixed(1) + "px;top:" +
+        (r.top - sr.top + sheet.scrollTop).toFixed(1) + "px;width:" + r.width.toFixed(1) + "px;height:" + r.height.toFixed(1) + "px";
+      change();
+      var now = open === "ready" ? ready : ask, h1 = sheet.offsetHeight;
+      sheet.appendChild(ghost);
+      ghost.animate([{ opacity: op }, { opacity: 0 }], { duration: OUT, easing: "ease-out", fill: "forwards" }).onfinish = function () { ghost.remove(); };
+      setTimeout(function () { ghost.remove(); }, OUT + 400);   // (also if the tab was hidden and the fade never ran)
+      now.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
+        { duration: IN, delay: OUT, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" });
+      if (Math.abs(h1 - h0) > 1) {   // (phones: the panel at the bottom grows or shrinks to the new step, no scrollbar meanwhile)
+        sheet.style.overflowY = "hidden";
+        sheet.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: OUT + IN, easing: "cubic-bezier(.3, .7, .2, 1)" })
+          .onfinish = function () { sheet.style.overflowY = ""; };
+        setTimeout(function () { sheet.style.overflowY = ""; }, OUT + IN + 400);
+      }
+    };
     var show = function (q, tapped, blank) {
+      turn(open, function () { showNow(q, tapped, blank); });
+    };
+    var showNow = function (q, tapped, blank) {
       open = q;
       cur = q === "ready" ? null : blank || (q === "contact" ? "email" : q);
       ask.hidden = q === "ready";
@@ -3069,7 +4284,7 @@
     // ---- full screen. The letter is lifted out to the end of the page while open (so nothing around it can hold it
     // in), with a stand-in of the same height left in its place, and goes back on closing. The phone's Back button
     // closes it too.
-    var holder = null, pushed = false, vv = window.visualViewport;
+    var holder = null, fromPage = false, vv = window.visualViewport;
     // the live chat bubble (Tawk) sits in the bottom corner, over the step's buttons, so it steps aside meanwhile
     var chatHidden = false;
     var chat = function (show2) {
@@ -3105,12 +4320,15 @@
         chat(false);
         mainEl.scrollTop = 0;
         fit();
-        try { history.pushState({ sbLetter: 1 }, ""); pushed = true; } catch (err) { pushed = false; }
+        // a point on the path: Back closes it (not while it is being sent). Except when "Plan my trip" on another
+        // page brought them here to write: that page is then the point before, and Back or × goes straight to it.
+        if (!fromPage) path.open("letter", function () { if (busy) return false; closeFull(true); });
       }
       show(q || nextUp() || "ready", tapped, blank);
     };
     var closeFull = function (byBack) {
       if (!full || busy) return;
+      if (cal) calShut(false);
       full = false;
       open = cur = null;
       editing = false;
@@ -3120,25 +4338,40 @@
       if (holder) { holder.parentNode.insertBefore(lt, holder); holder.parentNode.removeChild(holder); holder = null; }
       d.documentElement.classList.remove("lt-lock");
       chat(true);
-      if (pushed && !byBack) history.back();
-      pushed = false;
+      if (!byBack && !fromPage) path.close("letter");
+      fromPage = false;
       draw();
       if (!foot.hidden) startBtn.focus({ preventScroll: true });
     };
-    window.addEventListener("popstate", function () {
-      if (!full) return;
-      pushed = false;
-      if (!busy) return closeFull(true);
-      try { history.pushState({ sbLetter: 1 }, ""); pushed = true; } catch (err) { /* stays open anyway */ }   // not while sending
-    });
+    // × and Escape do what Back does: close it, or after "Plan my trip" go back to the page they were on (the letter
+    // stays up meanwhile, so this page never flashes by; it closes here only if there turns out to be no page before)
+    var leave = function () {
+      if (!full || busy) return;
+      if (!fromPage || history.length < 2) return closeFull();
+      var gone = false;
+      window.addEventListener("pagehide", function () { gone = true; }, { once: true });
+      history.back();
+      setTimeout(function () { if (!gone && full) { fromPage = false; closeFull(true); } }, 900);
+    };
     // the chat may load after the letter has opened: it is kept out of the way then too
     try {
       var tawk = window.Tawk_API = window.Tawk_API || {}, tawkLoaded = tawk.onLoad;
       tawk.onLoad = function () { if (typeof tawkLoaded === "function") tawkLoaded(); if (full) chat(false); };
     } catch (err) { /* no chat */ }
-    closeBtn.addEventListener("click", function () { closeFull(); });
+    closeBtn.addEventListener("click", leave);
     startBtn.addEventListener("click", function () { openFull(null, true); });
-    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && full) closeFull(); });
+    // on a tour page, the hero's "Enquire about this tour" opens the letter full screen at once, like "Plan my trip"
+    // does (the page stays where it was; closing the letter goes back there)
+    if (box.closest("#enquire")) {
+      d.querySelectorAll('a[href="#enquire"]').forEach(function (a) {
+        a.addEventListener("click", function (e) {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0) return;
+          e.preventDefault();
+          if (!busy) openFull(null, true);
+        });
+      });
+    }
+    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && full) leave(); });
     Object.keys(blanks).forEach(function (b) {
       blanks[b].addEventListener("click", function () {
         if (busy) return;
@@ -3156,12 +4389,15 @@
     // ---- answering
     var setDays = function (n) {
       n = Math.max(1, Math.min(MAXD, n));
+      // each day a light step, a fuller one at each whole week (a buzz on phones, a soft click on computers: tick)
+      if (n !== (s.days || D0)) tick(n % 7 === 0);
       s.days = n;
       var r = pane.querySelector(".lt-range");
       if (r) { r.value = n; r.style.setProperty("--p", ((n - 1) / (MAXD - 1) * 100).toFixed(1) + "%"); }
       var v = pane.querySelector(".lt-days-v"), sub = pane.querySelector(".lt-days-s");
       if (v) v.innerHTML = daysView(n);
       if (sub) sub.textContent = dates(n);
+      drawStay(true);
       draw("len");
     };
     pane.addEventListener("click", function (e) {
@@ -3169,21 +4405,22 @@
       var q = open, pm = e.target.closest(".lt-pm");
       if (pm) {
         var step = +pm.getAttribute("data-d"), k = pm.getAttribute("data-k");
-        if (q === "len") return setDays((s.days || 10) + step);
-        if (k === "a") s.a = Math.max(s.who === 3 ? 2 : 1, Math.min(40, s.a + step));
+        if (q === "len") return setDays((s.days || D0) + step);
+        if (k === "a") s.a = Math.max(s.who === 3 || s.who === 4 ? 2 : 1, Math.min(40, s.a + step));
         else s.c = Math.max(0, Math.min(20, s.c + step));
         pm.parentNode.querySelector("output").textContent = k === "a" ? s.a : s.c;
         return draw("who");
       }
-      var c = e.target.closest(".tf-c");
+      var c = e.target.closest(".tf-c, .lt-mo");
       if (!c) return;
       var i = +c.getAttribute("data-i"), auto = true;
       if (q === "who") {
         if (s.who !== i) { s.who = i; counts(); }
         auto = i < 2;   // families and groups say how many first
       } else if (q === "country") s.country = c.getAttribute("data-v") || "";
-      else if (q === "when") {
+      else if (q === "when") {   // ("Not sure yet"; the months are the slider's)
         s.month = i;
+        s.part = -1;
         s.date = "";
         setMonth(i === 12 ? -1 : i);
       } else if (q === "love") {
@@ -3192,6 +4429,11 @@
         else s.love = s.love.indexOf(words[i]) >= 0 ? s.love.filter(function (w) { return w !== words[i]; }) : s.love.concat([words[i]]);
       } else if (q === "tour") s.tour = i < data.tours.length ? data.tours[i] : "";
       if (q === "country") pane.querySelectorAll(".tf-c").forEach(function (x) { x.setAttribute("aria-pressed", x === c ? "true" : "false"); });
+      // the boxes change in place: drawn again, they would come in again and the list would jump back to its top
+      else if (q === "love") pane.querySelectorAll(".lt-mo").forEach(function (x) {
+        var k = +x.getAttribute("data-i");
+        x.setAttribute("aria-pressed", (k === words.length ? s.any : s.love.indexOf(words[k]) >= 0) ? "true" : "false");
+      });
       else {
         fill(q);
         var again = pane.querySelector('[data-i="' + i + '"]');
@@ -3203,7 +4445,7 @@
     });
     pane.addEventListener("input", function (e) {
       var t = e.target;
-      if (t.type === "range") return setDays(+t.value);
+      if (t.type === "range") return t.classList.contains("lt-range") ? setDays(+t.value) : undefined;   // (the month slider looks after itself)
       if (t.type === "search") {
         var list = pane.querySelector(".lt-chips");
         if (list) list.innerHTML = countryChips(t.value);
@@ -3220,9 +4462,180 @@
       if (e.target.type !== "date") return;
       var v = e.target.value;
       s.date = /^\d{4}-\d\d-\d\d$/.test(v) && v >= todayIso ? v : "";
-      if (s.date) { s.month = +s.date.split("-")[1] - 1; setMonth(s.month); }
-      pane.querySelectorAll(".tf-c").forEach(function (c) { c.setAttribute("aria-pressed", !s.date && +c.getAttribute("data-i") === s.month ? "true" : "false"); });
+      e.target.classList.toggle("empty", !s.date);   // (its words muted until it holds a date)
+      if (s.date) {   // the slider goes to the date's month and third
+        var v3 = whenV();
+        s.month = Math.floor(v3 / 3);
+        s.part = v3 % 3;
+        setMonth(s.month);
+        if (ltSl) ltSl.set(v3);
+        var un = pane.querySelector(".lt-unsure");
+        if (un) un.setAttribute("aria-pressed", "false");
+      }
       draw("when");
+    });
+    // the arrival date's calendar on computers: our own card in the site's style instead of the browser's grey one
+    // (phones keep theirs: the iPhone and Android wheels suit a thumb). The date box stays a real date field (its
+    // value, a date typed in); a click, Enter, Space or Alt+Down opens the card. Picking a day sets the field and
+    // sends it a "change", so the code above moves the slider and writes the letter. The days of the third picked
+    // on the month slider (early 1-10, mid 11-20, late 21 to the end) are tinted, so the two read as one.
+    var calOwn = function () { return !window.matchMedia("(pointer: coarse)").matches; };
+    var cal = null, calIn = null, calY = 0, calM = 0, calAt = "";
+    var DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    var WK1 = 1;   // the week starts on the visitor's own first day: Monday, or Sunday in the US and others
+    try {
+      var wkLoc = new Intl.Locale(navigator.language || "en-GB"), wkInfo = wkLoc.getWeekInfo ? wkLoc.getWeekInfo() : wkLoc.weekInfo;
+      if (wkInfo && wkInfo.firstDay) WK1 = wkInfo.firstDay % 7;
+    } catch (err) { /* Monday */ }
+    var dayOf = function (id) { var p = id.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
+    var calThird = function () {   // the month (0-11) and third (0-2) on the slider, or null
+      var v = whenV();
+      return v === null ? null : { m: Math.floor(v / 3), p: v % 3 };
+    };
+    var calBuild = function () {
+      var arrow = function (k, say, path) {
+        return '<button type="button" class="lt-cal-n" data-m="' + k + '" aria-label="' + say + '"><svg viewBox="0 0 24 24" aria-hidden="true">' +
+          '<path d="' + path + '"/></svg></button>';
+      };
+      var heads = "";
+      for (var i = 0; i < 7; i++) { var n = DAYN[(WK1 + i) % 7]; heads += '<th scope="col" aria-label="' + n + '">' + n.charAt(0) + "</th>"; }
+      cal = d.createElement("div");
+      cal.className = "lt-cal";
+      cal.setAttribute("role", "dialog");
+      cal.setAttribute("aria-modal", "true");
+      cal.setAttribute("aria-label", "Choose your arrival date");
+      cal.innerHTML = '<div class="lt-cal-h">' + arrow(-1, "Previous month", "M14.5 6l-6 6 6 6") + '<p class="lt-cal-m" aria-live="polite"></p>' +
+        arrow(1, "Next month", "M9.5 6l6 6-6 6") + "</div>" +
+        '<table class="lt-cal-g"><thead><tr>' + heads + "</tr></thead><tbody></tbody></table>" +
+        '<div class="lt-cal-f"><button type="button" class="lt-cal-x">Clear</button><button type="button" class="lt-cal-t">Today</button></div>';
+      lt.appendChild(cal);
+      cal.addEventListener("mousedown", function (e) { if (!e.target.closest("button")) e.preventDefault(); });   // (focus stays put)
+      cal.addEventListener("click", function (e) {
+        var b = e.target.closest("button");
+        if (!b || b.disabled) return;
+        if (b.classList.contains("lt-cal-d")) calPick(b.getAttribute("data-d"));
+        else if (b.classList.contains("lt-cal-x")) calPick("");
+        else if (b.classList.contains("lt-cal-t")) calPick(todayIso);
+        else {   // a month back or on: the same day of the month, or the nearest one there is (and never before today)
+          var k = +b.getAttribute("data-m"), was = dayOf(calAt).getDate(), y = calY, m = calM + k;
+          var to = new Date(y, m, Math.min(was, new Date(y, m + 1, 0).getDate()));
+          calGo(iso(to) < todayIso ? todayIso : iso(to), false);
+          if (b.disabled) cal.querySelector(".lt-cal-n[data-m='1']").focus();
+        }
+      });
+      cal.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); calShut(true); return; }   // (not the letter)
+        if (e.key === "Tab") {   // round and round inside the card
+          var f = [].slice.call(cal.querySelectorAll("button")).filter(function (x) { return !x.disabled && x.tabIndex >= 0; });
+          var i = f.indexOf(d.activeElement);
+          if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+          return;
+        }
+        var b = e.target.closest(".lt-cal-d");
+        if (!b) return;
+        var t = dayOf(b.getAttribute("data-d")), step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+        var col = (t.getDay() - WK1 + 7) % 7;
+        if (step) t.setDate(t.getDate() + step);
+        else if (e.key === "Home") t.setDate(t.getDate() - col);
+        else if (e.key === "End") t.setDate(t.getDate() + 6 - col);
+        else if (e.key === "PageUp" || e.key === "PageDown") {   // a month (with Shift a year) back or on
+          var k = (e.key === "PageUp" ? -1 : 1) * (e.shiftKey ? 12 : 1), was = t.getDate();
+          t = new Date(t.getFullYear(), t.getMonth() + k, 1);
+          t.setDate(Math.min(was, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()));
+        } else return;
+        e.preventDefault();
+        calGo(iso(t) < todayIso ? todayIso : iso(t), true);
+      });
+    };
+    // the month on show, its days in six rows (so the card keeps one height), the day with the focus
+    var calDraw = function () {
+      var first = new Date(calY, calM, 1), n = new Date(calY, calM + 1, 0).getDate(), lead = (first.getDay() - WK1 + 7) % 7;
+      var th = calThird(), picked = calIn ? calIn.value : "", html = "";
+      cal.querySelector(".lt-cal-m").textContent = M[calM] + " " + calY;
+      cal.querySelector(".lt-cal-n[data-m='-1']").disabled = calY * 12 + calM <= today.getFullYear() * 12 + today.getMonth();
+      for (var c = 0; c < 42; c++) {
+        if (c % 7 === 0) html += (c ? "</tr>" : "") + "<tr>";
+        var dd = c - lead + 1;
+        if (dd < 1 || dd > n) { html += "<td></td>"; continue; }
+        var id = iso(new Date(calY, calM, dd)), part = dd <= 10 ? 0 : dd <= 20 ? 1 : 2;
+        html += '<td><button type="button" class="lt-cal-d' + (id === todayIso ? " now" : "") + (th && th.m === calM && th.p === part ? " in" : "") +
+          '" data-d="' + id + '" tabindex="' + (id === calAt ? "0" : "-1") + '" aria-pressed="' + (id === picked) + '"' + (id < todayIso ? " disabled" : "") +
+          ' aria-label="' + DAYN[new Date(calY, calM, dd).getDay()] + " " + dd + " " + M[calM] + " " + calY + (id === todayIso ? ", today" : "") + '">' + dd + "</button></td>";
+      }
+      cal.querySelector("tbody").innerHTML = html + "</tr>";
+    };
+    var calGo = function (id, focus) {   // the focus to a day, turning the month if it's in another
+      var t = dayOf(id);
+      calAt = id;
+      calY = t.getFullYear();
+      calM = t.getMonth();
+      calDraw();
+      var b = cal.querySelector(".lt-cal-d[data-d='" + id + "']");
+      if (b && focus) b.focus({ preventScroll: true });
+    };
+    // under the date box, or above it when there is no room below; kept on the screen
+    var calPlace = function () {
+      var r = calIn.getBoundingClientRect(), w = cal.offsetWidth, h = cal.offsetHeight;
+      var vw = d.documentElement.clientWidth, vh = window.innerHeight, below = vh - r.bottom - 20, above = r.top - 20;
+      var up = below < h && above > below;
+      cal.style.left = Math.max(16, Math.min(r.left, vw - w - 16)) + "px";
+      cal.style.top = (up ? Math.max(12, r.top - 8 - h) : Math.max(12, Math.min(r.bottom + 8, vh - h - 12))) + "px";
+      cal.classList.toggle("up", up);
+    };
+    var calOpen = function (input) {
+      if (!cal) calBuild();
+      calIn = input;
+      // it opens on the date picked, else on the month picked on the slider (its third's first day still to come),
+      // else on today
+      var at = input.value && input.value >= todayIso ? input.value : "", th = calThird();
+      if (!at && th) {
+        var y = today.getFullYear() + (th.m < today.getMonth() ? 1 : 0);
+        at = iso(new Date(y, th.m, th.p * 10 + 1));
+        if (at < todayIso) at = todayIso;
+      }
+      calGo(at || todayIso, false);
+      input.setAttribute("aria-haspopup", "dialog");
+      input.setAttribute("aria-expanded", "true");
+      cal.classList.add("on");
+      calPlace();
+      var b = cal.querySelector(".lt-cal-d[data-d='" + calAt + "']");
+      if (b) b.focus({ preventScroll: true });
+      d.addEventListener("pointerdown", calOut, true);
+      window.addEventListener("scroll", calShut, true);
+      window.addEventListener("resize", calShut);
+    };
+    // closed: by Esc or a pick (the focus back to the date box), a click outside it, a scroll or a resize
+    var calShut = function (back) {
+      if (!cal || !cal.classList.contains("on")) return;
+      cal.classList.remove("on");
+      d.removeEventListener("pointerdown", calOut, true);
+      window.removeEventListener("scroll", calShut, true);
+      window.removeEventListener("resize", calShut);
+      if (!calIn) return;
+      calIn.setAttribute("aria-expanded", "false");
+      if (back === true && calIn.isConnected) calIn.focus({ preventScroll: true });
+    };
+    var calOut = function (e) {
+      var box = calIn && calIn.closest(".lt-dt");
+      if (!cal.contains(e.target) && !(box && box.contains(e.target))) calShut(false);   // (the box itself: its click closes it)
+    };
+    var calPick = function (id) {
+      if (calIn && calIn.isConnected) {
+        calIn.value = id;
+        calIn.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      calShut(true);
+    };
+    pane.addEventListener("mousedown", function (e) { if (e.target.type === "date" && calOwn()) e.preventDefault(); });
+    pane.addEventListener("click", function (e) {
+      if (e.target.type !== "date" || !calOwn()) return;
+      e.preventDefault();
+      if (cal && cal.classList.contains("on") && calIn === e.target) calShut(true);
+      else calOpen(e.target);
+    });
+    pane.addEventListener("keydown", function (e) {
+      if (e.target.type !== "date" || !calOwn()) return;
+      if (e.key === "Enter" || e.key === " " || e.key === "F4" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); calOpen(e.target); }
     });
     pane.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
@@ -3234,7 +4647,7 @@
     nextBtn.addEventListener("click", function () {
       var q = open;
       if (!q || q === "ready") return;
-      if (q === "len" && !s.days) setDays(+(pane.querySelector(".lt-range") || { value: 10 }).value);
+      if (q === "len" && !s.days) setDays(+(pane.querySelector(".lt-range") || { value: D0 }).value);
       // a country typed in the search but not picked: the first match is taken
       var find = q === "country" && pane.querySelector(".lt-find input");
       if (find && find.value.trim()) {
@@ -3270,13 +4683,89 @@
       try { sessionStorage.removeItem(KEY); } catch (err) { /* nothing kept */ }
       done.querySelector(".lt-done-t").textContent = (first ? "Thank you, " + first + ". " : "Thank you. ") + "Your letter is on its way.";
       done.querySelector(".lt-done-s").textContent = "We’ll write back to " + s.email.trim() + " within 24 hours.";
-      done.querySelector(".lt-demo").hidden = !demo;
+      var demoNote = done.querySelector(".lt-demo");
+      demoNote.hidden = !demo;
+      if (sandbox) demoNote.textContent = "Sandbox: this letter wasn’t really sent. Copies of the site on your computer never send letters, so test as often as you like.";
+      // their stamp, kept from the envelope (when it flew: not with reduced motion)
+      var keep = done.querySelector(".lt-done-stamp"), stampImg = env.querySelector(".lt-stamp img");
+      if (keep) {
+        keep.hidden = calmMotion() || !stampImg.getAttribute("src");
+        var keepImg = keep.querySelector("img");
+        keepImg.src = stampImg.src;
+        keepImg.style.objectPosition = stampImg.style.objectPosition;
+      }
       mainEl.hidden = sheet.hidden = tip.hidden = foot.hidden = true;
       done.hidden = false;
       say("", "");
       open = null;
       dots.forEach(function (dot) { dot.className = "done"; });
       done.focus({ preventScroll: true });
+    };
+    // ---- the send-off. It plays on a layer over the whole letter (scene), while the step panel steps aside, so the
+    // envelope is the one thing to look at: the letter (a copy of the paper cut in thirds) comes to the middle and
+    // folds, writing and all; it drops as the airmail envelope comes up, the envelope catches it with a little bounce
+    // and the flap snaps shut. Once the letter has really gone, the envelope turns over to its address side, is stamped and
+    // postmarked, and flies off along a curve, leaving a dotted airmail trail. If it doesn't go through, it all runs
+    // back: the flap opens, the letter comes out, unfolds and goes back to its place.
+    var scene = d.createElement("div");
+    scene.className = "lt-scene";
+    scene.setAttribute("aria-hidden", "true");
+    scene.innerHTML = '<svg class="lt-trail"><defs><mask id="lt-trail-m" maskUnits="userSpaceOnUse" x="-50%" y="-50%" width="200%" height="200%">' +
+      '<path class="lt-trail-r" pathLength="1"/></mask></defs><path class="lt-trail-p" mask="url(#lt-trail-m)"/></svg>';
+    scene.appendChild(env);
+    lt.appendChild(scene);
+    var envQ = function (sel) { return env.querySelector(sel); };
+    var card = envQ(".lt-env-card"), sideA = envQ(".lt-env-a"), envIn = envQ(".lt-env-in"), flap = envQ(".lt-env-flap");
+    var flapIn = envQ(".lt-flap-in"), flapOut = envQ(".lt-flap-out"), pocket = envQ(".lt-env-pocket"), shade = envQ(".lt-env-shade");
+    // (airLabel, not "label": that name is the Next/Back buttons' function above)
+    var stampW = envQ(".lt-stamp-w"), airLabel = envQ(".lt-env-label"), mark = envQ(".lt-mark");
+    var trail = scene.querySelector(".lt-trail-p"), trailR = scene.querySelector(".lt-trail-r");
+    var anims = [];
+    // one movement: kept (filled) at its end until the clean-up; back = played backwards; lead = the next one may
+    // start that long before this one ends. It also settles if the tab is hidden and the animation never runs.
+    var play = function (el, frames, ms, o) {
+      o = o || {};
+      var a = el.animate(frames, { duration: ms, delay: o.delay || 0, easing: o.ease || "cubic-bezier(.45, 0, .2, 1)", fill: "both",
+        direction: o.back ? "reverse" : "normal" });
+      anims.push(a);
+      var end = (o.delay || 0) + ms;
+      return Promise.race([o.lead ? wait(end - o.lead) : a.finished, wait(end + 600)]).catch(function () { /* cancelled */ });
+    };
+    var sendClean = function () {
+      anims.forEach(function (a) { try { a.cancel(); } catch (err) { /* gone */ } });
+      anims = [];
+      var pk = envQ(".lt-pk");
+      if (pk) pk.remove();
+      lt.classList.remove("sealing");
+      paper.style.visibility = env.style.cssText = pocket.style.zIndex = "";
+      trail.removeAttribute("d");
+      trailR.removeAttribute("d");
+    };
+    // the letter as panels where the paper stands, cut at its creases: each a copy of the paper showing its own part,
+    // the ones that fold over with a plain back. In two (n = 2): the bottom half folds up over the top one. In three:
+    // the bottom third folds up, then the top third down over it. [s0, s1]: the part that stays, the folded letter.
+    var packet = function (w, h, n) {
+      var cuts = n === 3 ? [["top", 0, Math.round(h / 3)], ["mid", Math.round(h / 3), Math.round(h * 2 / 3)], ["bot", Math.round(h * 2 / 3), h]]
+        : [["mid", 0, Math.round(h / 2)], ["bot", Math.round(h / 2), h]];
+      var pk = d.createElement("div");
+      pk.className = "lt-pk";
+      pk.style.width = w + "px";
+      pk.style.height = h + "px";
+      pk.innerHTML = '<div class="lt-pk-3">' + cuts.map(function (p) {
+        return '<div class="lt-pk-' + p[0] + '" style="top:' + p[1] + "px;height:" + (p[2] - p[1]) + 'px"><div class="lt-pk-front"><i class="lt-pk-sh"></i></div>' +
+          (p[0] === "mid" ? "" : '<div class="lt-pk-back"><i class="lt-pk-sh"></i></div>') + "</div>";
+      }).join("") + "</div>";
+      [].forEach.call(pk.querySelectorAll(".lt-pk-front"), function (f, i) {
+        var c = paper.cloneNode(true);
+        c.removeAttribute("aria-label");
+        [].forEach.call(c.querySelectorAll("input"), function (x) { x.remove(); });
+        [].forEach.call(c.querySelectorAll("[id]"), function (x) { x.removeAttribute("id"); });
+        [].forEach.call(c.querySelectorAll(".up, .on, .new"), function (x) { x.classList.remove("up", "on", "new"); });
+        c.style.cssText = "position:absolute;left:0;top:" + -cuts[i][1] + "px;width:" + w + "px;height:" + h + "px;margin:0;box-shadow:none;visibility:visible";
+        f.insertBefore(c, f.firstChild);
+      });
+      var mid = cuts.filter(function (p) { return p[0] === "mid"; })[0];
+      return { el: pk, top: pk.querySelector(".lt-pk-top"), bot: pk.querySelector(".lt-pk-bot"), s0: mid[1], s1: mid[2] };
     };
     var seal = function (ok) {
       busy = true;
@@ -3287,41 +4776,201 @@
         sendBtn.disabled = false;
         say("err", "Sorry, your letter didn’t go through. " + contactHtml());
       };
-      if (calmMotion()) { ok.then(finish, failed); return; }
-      // the envelope waits in the middle of the part of the letter on screen; the letter folds to its size above it,
-      // slips in, the flap closes, and once the letter has really gone it is stamped and flies off
-      var st = stage.getBoundingClientRect(), pr = paper.getBoundingClientRect(), view = mainEl.getBoundingClientRect();
-      var ew = Math.min(380, st.width * .86), eh = ew / 1.55, ex = (st.width - ew) / 2;
-      var top = Math.max(st.top, view.top), bottom = Math.min(st.bottom, view.bottom);
-      var ey = Math.max(eh * .6, Math.min(st.height - eh - 8, top - st.top + Math.max(eh * .6, (bottom - top - eh) / 2 + eh * .3)));
-      var px = pr.left - st.left, py = pr.top - st.top, pw = pr.width, ph = pr.height;
-      var fw = ew * .86, fh = eh * .9, fx = ex + (ew - fw) / 2;
-      var to = function (y) { return "translate(" + (fx - px) + "px," + (y - py) + "px) scale(" + (fw / pw) + "," + (fh / ph) + ")"; };
-      env.style.cssText = "left:" + ex + "px;top:" + ey + "px;width:" + ew + "px;height:" + eh + "px";
+      if (calmMotion() || !Element.prototype.animate) { ok.then(finish, failed); return; }
+      var vw = d.documentElement.clientWidth, vh = window.innerHeight, phone = mobile();
+      // the letter, where it stands now. It is folded in two or in three, whichever gives an envelope's shape (about
+      // 1.7 : 1): in two for the wide letter on a computer, in three for the tall one on a phone. From the middle of
+      // the screen on it keeps one size (k1): folded at that size, never shrinking, and the envelope is made to fit
+      // the folded letter, a little bigger than it, as a real one would be.
+      var pr = paper.getBoundingClientRect(), w = pr.width, h = pr.height;
+      var n = Math.abs(Math.log(w / (h / 2) / 1.7)) < Math.abs(Math.log(w / (h / 3) / 1.7)) ? 2 : 3;
+      var P = packet(w, h, n), pk = P.el, part = P.s1 - P.s0;
+      var k1 = Math.min(1, vw * (phone ? .8 : .86) / w, vh * (phone ? .66 : .8) / h, vh * .28 / part);
+      var fw = w * k1, fh = part * k1, Ew = Math.round(fw / .9), Eh = Math.round(fh / .88);
+      // where things stand: the envelope's place (ex, ey: its middle a little below the middle of the screen), the folded
+      // letter right over its opening, so it only has to slip down into it, and the whole letter where it folds
+      // (cyF: kept on the screen, below the top bar)
+      var ey = Math.round(vh * .57 - Eh / 2), fTop = ey - 2 - fh;
+      var cyF = fTop - P.s0 * k1 + h * k1 / 2;
+      if (cyF - h * k1 / 2 < 60) { cyF = 60 + h * k1 / 2; fTop = cyF - h * k1 / 2 + P.s0 * k1; ey = Math.round(fTop + fh + 2); }
+      var ex = Math.round((vw - Ew) / 2);
+      env.style.cssText = "left:" + ex + "px;top:" + ey + "px;width:" + Ew + "px;height:" + Eh + "px;--ew:" + Math.round(Math.min(Ew, Eh * 1.8)) + "px";
       var pic = data.photos && (data.photos[s.love[0]] || data.photos.history || data.photos[words[0]]);
       var img = env.querySelector(".lt-stamp img");
       if (pic && pic[0]) { img.src = base + pic[0]; if (pic[1]) img.style.objectPosition = pic[1]; }
-      env.querySelector(".lt-env-from").textContent = "From " + s.name.trim() + (s.country.trim() ? ", " + s.country.trim() : "");
+      env.querySelector(".lt-from-n").textContent = s.name.trim();
+      env.querySelector(".lt-from-c").textContent = s.country.trim();
       env.querySelector(".lt-mark-d").textContent = today.getDate() + " " + M[today.getMonth()].slice(0, 3).toUpperCase();
       env.querySelector(".lt-mark-y").textContent = today.getFullYear();
-      lt.classList.add("sealing");
-      void paper.offsetWidth;
-      lt.classList.add("fold");
-      paper.style.transform = to(ey - fh * .55);
-      var back = function () {
-        lt.classList.remove("seal");
-        wait(450).then(function () { lt.classList.remove("tuck"); paper.style.transform = to(ey - fh * .55); return wait(520); })
-          .then(function () { lt.classList.remove("fold"); paper.style.transform = ""; return wait(760); })
-          .then(function () { lt.classList.remove("sealing"); env.style.cssText = ""; failed(); });
+      pk.style.left = (pr.left - ex) + "px";
+      pk.style.top = (pr.top - ey) + "px";
+      sideA.insertBefore(pk, pocket);
+      var tf = function (x, y, k) { return "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px) scale(" + k.toFixed(4) + ")"; };
+      // the letter's moves (in the envelope's frame, which is where it lives)
+      var cX = (vw - fw) / 2 - pr.left;
+      var yF = cyF - h * k1 / 2 - pr.top;                    // in the middle, where it folds (and, folded, over the opening)
+      var yIn = ey + Eh * .95 - P.s1 * k1 - pr.top;          // in the pocket
+      var centre = [{ transform: tf(0, 0, 1) }, { transform: tf(cX, yF, k1) }];
+      var away = phone ? [{ transform: "translateY(0)" }, { transform: "translateY(105%)" }]
+        : [{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(56px)", opacity: 0 }];
+      // every move eases in and out gently, and the next one starts a moment before the last has quite settled, so
+      // it flows rather than stopping and starting
+      var SOFT = "cubic-bezier(.42, .05, .26, 1)";
+      // a part of the letter turning on its crease (the bottom one up, the top one down over it), darker as it
+      // stands upright (its shadow follows on its own: .lt-pk's drop shadow takes the shape of what is shown)
+      var fold = function (p, up, back) {
+        var o = { back: back, ease: SOFT, lead: back ? 0 : 110 }, ms = 620;
+        return Promise.all([
+          play(p, [{ transform: "translateZ(0px) rotateX(0deg)" }, { transform: "translateZ(" + (up ? .6 : 1.2) + "px) rotateX(" + (up ? 180 : -180) + "deg)" }], ms, o),
+          play(p.querySelector(".lt-pk-front .lt-pk-sh"), [{ opacity: 0 }, { opacity: .18, offset: .5 }, { opacity: .3 }], ms, o),
+          play(p.querySelector(".lt-pk-back .lt-pk-sh"), [{ opacity: .3 }, { opacity: .12, offset: .5 }, { opacity: 0 }], ms, o)
+        ]);
       };
-      wait(760).then(function () { lt.classList.add("tuck"); paper.style.transform = to(ey + eh * .07); return wait(560); })
-        .then(function () { lt.classList.add("seal"); return wait(560); })
+      // moves worked out frame by frame (t from 0 to 1, played evenly between the frames): where two parts must keep in
+      // step, or the move has a shape one easing curve can't give (a drop, a bounce, a snap)
+      var frames = function (n, f) { var out = []; for (var i = 0; i <= n; i++) { var k = f(i / n); k.offset = i / n; out.push(k); } return out; };
+      var easeOut = function (t) { t = Math.min(1, Math.max(0, t)); return 1 - Math.pow(1 - t, 3); };
+      // the envelope moved down dy and scaled; squash keeps its bottom edge where it is, as if it stood on something
+      var envT = function (dy, sx, sy) { return "translate(0px," + dy.toFixed(2) + "px) scale(" + sx.toFixed(4) + "," + sy.toFixed(4) + ")"; };
+      var squash = function (dy, sx, sy) { return envT(dy + (1 - sy) * Eh / 2, sx, sy); };
+      // they meet: the folded letter lifts a little, then drops, faster and faster, while the envelope comes up from
+      // the bottom of the screen, already open (its yellow lining showing). The envelope is in place just before the
+      // letter drops into its pocket. The letter lives in the envelope's frame, so its moves there are worked out
+      // against the envelope's, frame by frame.
+      var rise = vh - ey + Eh * .62 + 24, MEET = 1150, LIFT = Math.min(16, Eh * .07), drop = yIn - yF, met = [];
+      var envAt = function (t) { return rise * (1 - easeOut(t / .72)); };
+      var letterAt = function (t) {
+        if (t < .18) { var a = t / .18; return -LIFT * a * (2 - a); }
+        var u = (t - .18) / .82;
+        return -LIFT + (drop + LIFT) * Math.pow(u, 1.6);
+      };
+      var meet = function (back) {
+        var o = { back: back, ease: "linear" }, i0 = anims.length;
+        var done2 = Promise.all([
+          play(env, frames(30, function (t) { return { transform: "translateY(" + envAt(t).toFixed(1) + "px)" }; }), MEET, o),
+          play(pk, frames(30, function (t) { return { transform: tf(cX, yF + letterAt(t) - envAt(t), k1) }; }), MEET, o)
+        ].concat([envIn, pocket, flap, shade].map(function (el) { return play(el, [{ opacity: 1 }, { opacity: 1 }], MEET, o); }),
+          play(flap, [{ transform: "perspective(900px) rotateX(180deg)" }, { transform: "perspective(900px) rotateX(180deg)" }], MEET, o),
+          play(flapOut, [{ opacity: 0 }, { opacity: 0 }], MEET, o), play(flapIn, [{ opacity: 1 }, { opacity: 1 }], MEET, o)));
+        var made = anims.slice(i0);
+        if (!back) { met = made; return done2; }
+        // gone back down: the envelope's frame back in place (its parts hidden again), and the letter with it, so
+        // it unfolds and goes home from where it stands
+        return done2.then(function () { made.concat(met).forEach(function (x) { x.cancel(); }); });
+      };
+      // the catch: as the letter lands, the envelope gives a little under it, bounces up past its place and settles
+      // (the letter, inside it, with it), its shadow spreading as it goes down
+      var catchIt = function () {
+        var D = Eh * .045, ms = 560;
+        var k = [[0, 1, 1, 0, "cubic-bezier(.25, .8, .4, 1)"], [D, 1.016, .962, .26, "ease-in-out"], [-D * .32, .994, 1.01, .58, "ease-in-out"],
+          [D * .08, 1.002, .997, .82, "ease-in-out"], [0, 1, 1, 1]];
+        return Promise.all([
+          play(env, k.map(function (s) { var f = { transform: squash(s[0], s[1], s[2]), offset: s[3] }; if (s[4]) f.easing = s[4]; return f; }), ms, { ease: "linear", lead: 150 }),
+          play(shade, [{ transform: "scale(1)" }, { transform: "scale(1.08, 1.12)", offset: .26 }, { transform: "scale(.97)", offset: .58 }, { transform: "scale(1)" }],
+            ms, { ease: "ease-in-out", lead: 150 })
+        ]);
+      };
+      // the flap snaps shut: slowly at first, faster as it falls, and it bounces once off the letter. It is behind
+      // the letter while it stands open and over it once past upright, its yellow lining turning to its blue outside
+      // then; the envelope gives a little as it lands.
+      var SNAP = 640, HIT = .8;
+      var flapAt = function (t) { if (t < HIT) { var a = t / HIT; return 180 * (1 - a * a); } return 11 * Math.sin(Math.PI * (t - HIT) / (1 - HIT)); };
+      var close = function (back) {
+        var o = { back: back, ease: "linear" };
+        var all = [
+          play(flap, frames(26, function (t) { var a = flapAt(t); return { transform: "perspective(900px) rotateX(" + a.toFixed(1) + "deg)", zIndex: a > 90 ? 5 : 12 }; }), SNAP, o),
+          play(flapIn, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 1 : 0 }; }), SNAP, o),
+          play(flapOut, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 0 : 1 }; }), SNAP, o)
+        ];
+        if (!back) all.push(play(env, [{ transform: squash(0, 1, 1) }, { transform: squash(Eh * .014, 1.005, .986), offset: .35 }, { transform: squash(0, 1, 1) }],
+          280, { delay: SNAP * HIT - 20, ease: "ease-out" }));
+        return Promise.all(all);
+      };
+      lt.classList.add("sealing");
+      paper.style.visibility = "hidden";
+      play(sheet, away, 480, { ease: SOFT });
+      var stopped = false;
+      play(pk, centre, 760, { ease: SOFT, lead: 120 })
+        .then(function () { return fold(P.bot, true); })
+        .then(function () { return P.top ? fold(P.top, false) : null; })
+        .then(function () { pocket.style.zIndex = "11"; return meet(); })
+        .then(function () { return catchIt(); })
+        .then(function () { return close(); })
         .then(function () { return ok; })
         .then(function () {
           say("", "");
-          lt.classList.add("stamp");
-          return wait(1100).then(function () { lt.classList.add("fly"); return wait(900); }).then(finish);
-        }, back);
+          return turnOver().then(stampIt).then(flyOff).then(function () {
+            finish();
+            play(trail, [{ opacity: .6 }, { opacity: 0 }], 900, { ease: "ease-out" }).then(sendClean);
+          });
+        }, function () {
+          if (stopped) return;
+          stopped = true;
+          // it didn't go: everything runs back (the flap opens, the letter comes out, the envelope goes back down,
+          // the letter unfolds into its place), and the step panel returns with the message
+          return wait(250).then(function () { return close(true); })
+            .then(function () { return meet(true); })
+            .then(function () { pocket.style.zIndex = ""; return P.top ? fold(P.top, false, true) : null; })
+            .then(function () { return fold(P.bot, true, true); })
+            .then(function () { return Promise.all([play(pk, centre, 760, { back: true, ease: SOFT }), play(sheet, away, 480, { back: true, delay: 300, ease: SOFT })]); })
+            .then(function () { sendClean(); failed(); });
+        });
+      // the envelope turns over to its address side, lifting as it turns; it swings a little past and back, and
+      // gives a little as it lands
+      var turnOver = function () {
+        var ms = 900;
+        return Promise.all([
+          play(card, [{ transform: "perspective(1400px) rotateY(0deg)", easing: "cubic-bezier(.45, 0, .3, 1)" },
+            { transform: "perspective(1400px) rotateY(189deg)", offset: .8, easing: "ease-in-out" }, { transform: "perspective(1400px) rotateY(180deg)" }], ms, { ease: "linear" }),
+          play(env, [{ transform: envT(0, 1, 1), easing: "ease-out" }, { transform: envT(-18, 1.05, 1.05), offset: .45, easing: "ease-in" },
+            { transform: squash(2, 1.008, .985), offset: .84, easing: "ease-out" }, { transform: squash(0, 1, 1) }], ms, { ease: "linear" }),
+          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: .55, transform: "scale(.86)", offset: .45 }, { opacity: 1, transform: "scale(1.04)", offset: .84 },
+            { opacity: 1, transform: "scale(1)" }], ms, { ease: "ease-in-out" })
+        ]);
+      };
+      // the stamp is laid on, the airmail label pressed on, and the postmark comes down over the stamp's edge with a
+      // thump that presses the envelope down
+      var stampIt = function () {
+        return Promise.all([
+          play(stampW, [{ opacity: 0, transform: "translate(-6%, -24%) scale(1.5) rotate(-10deg)" }, { opacity: 1, transform: "translate(0%, 0%) scale(.97) rotate(3.5deg)", offset: .75 },
+            { opacity: 1, transform: "translate(0%, 0%) scale(1) rotate(3deg)" }], 560, { delay: 80, ease: SOFT }),
+          play(airLabel, [{ opacity: 0, transform: "scale(1.18) rotate(-3deg)" }, { opacity: 1, transform: "scale(.98) rotate(-1.5deg)", offset: .75 },
+            { opacity: 1, transform: "scale(1) rotate(-1.5deg)" }], 460, { delay: 420, ease: SOFT }),
+          // (the postmark sits in the stamp's wrapper, turned 3° with it: -10° here is -7° on the envelope)
+          play(mark, [{ opacity: 0, transform: "scale(1.35) rotate(-17deg)" }, { opacity: .95, transform: "scale(.96) rotate(-10deg)", offset: .6 },
+            { opacity: .85, transform: "scale(1) rotate(-10deg)" }], 520, { delay: 760, ease: SOFT }),
+          play(card, [{ transform: "perspective(1400px) rotateY(180deg) scale(1)" }, { transform: "perspective(1400px) rotateY(180deg) scale(.978)", offset: .4 },
+            { transform: "perspective(1400px) rotateY(180deg) scale(1)" }], 380, { delay: 1030, ease: SOFT })
+        ]).then(function () { return wait(260); });
+      };
+      // off it goes: it crouches, springs up stretched, and flies along a curve to the top corner, smaller and faster,
+      // fluttering a little, drawing its trail
+      var flyOff = function () {
+        var S = { x: ex + Ew / 2, y: ey + Eh / 2 }, E = { x: vw + Ew * .7, y: -Eh * 1.3 };
+        var C1 = { x: S.x + vw * .12, y: S.y - vh * .04 }, C2 = { x: S.x + vw * .3, y: Math.min(S.y, vh * .5) - vh * .6 };
+        var bz = function (t, a, b, c, e) { var u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * e; };
+        var path = "M" + S.x.toFixed(1) + " " + S.y.toFixed(1) + "C" + [C1, C2, E].map(function (p) { return p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
+        trail.setAttribute("d", path);
+        trailR.setAttribute("d", path);
+        var L = .2, ms = 1700;   // (the crouch takes the first fifth)
+        var go = [{ transform: "translate(0px,0px) rotate(0deg) scale(1,1)", opacity: 1, offset: 0, easing: "cubic-bezier(.3, 0, .5, 1)" },
+          { transform: "translate(0px," + (.05 * Eh + 6).toFixed(1) + "px) rotate(-1.5deg) scale(1.04,.9)", opacity: 1, offset: .13, easing: "cubic-bezier(.4, 0, .9, .6)" }];
+        var draw = [{ strokeDashoffset: 1, offset: 0 }, { strokeDashoffset: 1, offset: L }];
+        for (var i = 0, N = 22; i <= N; i++) {
+          var t = i / N, o = L + (1 - L) * Math.sqrt(t);   // (slow at first, faster as it goes)
+          var k = 1.02 - .7 * t, st = Math.exp(-t * 9);     // (stretched as it springs up, easing back to its shape)
+          go.push({ transform: "translate(" + (bz(t, S.x, C1.x, C2.x, E.x) - S.x).toFixed(1) + "px," + (bz(t, S.y, C1.y, C2.y, E.y) - S.y).toFixed(1) +
+            "px) rotate(" + (1 - 22 * t + 6 * Math.sin(3 * Math.PI * t) * (1 - t)).toFixed(2) + "deg) scale(" + (k * (1 - .05 * st)).toFixed(4) + "," +
+            (k * (1 + .07 * st)).toFixed(4) + ")", opacity: t > .82 ? (1 - t) / .18 : 1, offset: o });
+          if (i) draw.push({ strokeDashoffset: 1 - t, offset: o });
+        }
+        return Promise.all([
+          play(env, go, ms, { ease: "linear" }),
+          play(trailR, draw, ms, { ease: "linear" }),
+          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.1, 1)", offset: .13 }, { opacity: 0, transform: "scale(.6)", offset: .32 },
+            { opacity: 0, transform: "scale(.6)" }], ms, { ease: "linear" })
+        ]);
+      };
     };
     sendBtn.addEventListener("click", function () {
       if (busy) return;
@@ -3337,19 +4986,20 @@
       say("", "");
       var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname), noKey = !canSend();
       if (noKey && !local && !(hp && hp.checked)) { say("err", "Sorry, sending letters isn’t switched on yet. " + contactHtml()); return; }
-      demo = noKey;
+      demo = noKey || sandbox;
       var party = s.who === 0 ? [1, 0] : s.who === 1 ? [2, 0] : s.who >= 2 ? [s.a, s.c] : null;
       var payload = {
         from_name: "Sunbird website", page: location.href, form: "Letter",
         subject: (s.tour ? "Tour enquiry: " + s.tour : "Trip plan request") + " – " + s.name.trim(),
         name: s.name.trim(), email: s.email.trim(), phone: s.phone.trim(), country: s.country.trim(), travellers: whoText(),
         adults: party ? String(party[0]) : "", children: party ? String(party[1]) : "",
-        arrival: s.date ? fmtDate(s.date) : s.month === 12 ? "Not sure yet" : s.month >= 0 ? M[s.month] + " " + year(s.month) : "",
+        arrival: s.date ? fmtDate(s.date) : s.month === 12 ? "Not sure yet" : s.month >= 0 ? cap1(monthText()) : "",
         days: s.days ? nightsText(s.days) : "", dates: dates(s.days),
         interests: loveText(), tour: s.tour, message: compose(false)
       };
       Object.keys(payload).forEach(function (k) { if (payload[k] === "") delete payload[k]; });
-      var ok = demo || (hp && hp.checked) ? wait(1400).then(function () { return true; }) : sendInquiry(payload);
+      // (on a sandbox copy sendInquiry only pretends: see sandbox above)
+      var ok = noKey || (hp && hp.checked) ? wait(1400).then(function () { return true; }) : sendInquiry(payload);
       ok.catch(function () { /* handled in seal */ });
       sendBtn.disabled = true;
       say("", "Sealing your letter…");
@@ -3360,8 +5010,7 @@
       var keep = { country: s.country, email: s.email, phone: s.phone, name: s.name };
       s = fresh();
       Object.keys(keep).forEach(function (k) { s[k] = keep[k]; });
-      ["sealing", "fold", "tuck", "seal", "stamp", "fly"].forEach(function (c) { lt.classList.remove(c); });
-      paper.style.transform = env.style.cssText = "";
+      sendClean();
       mainEl.hidden = sheet.hidden = tip.hidden = foot.hidden = false;
       done.hidden = true;
       sendBtn.disabled = false;
@@ -3377,7 +5026,7 @@
         ["name", "email", "phone", "country"].forEach(function (k) { set(k, s[k].trim()); });
         set("arrival_date", s.date);
         if (s.days) set("days", s.days);
-        if (s.who >= 0) { set("adults", s.who === 0 ? 1 : s.who === 1 ? 2 : s.a); set("children", s.who === 2 ? s.c : 0); }
+        if (s.who >= 0) { set("adults", s.who === 0 ? 1 : s.who === 1 ? 2 : s.a); set("children", s.who === 2 || s.who === 4 ? s.c : 0); }
         var sel = form.elements.tour;
         if (sel && s.tour) [].forEach.call(sel.options, function (o) { if (o.text === s.tour) sel.value = o.value; });
         if (s.who >= 0 || s.month >= 0 || s.days || s.love.length || s.any || s.ps.trim()) set("message", compose(false));
@@ -3401,7 +5050,7 @@
     // from a "Plan my trip" link on another page of the site, the letter opens full screen straight away
     var inSite = false;
     try { inSite = !!d.referrer && new URL(d.referrer).origin === location.origin; } catch (err) { inSite = false; }
-    if (location.hash === "#plan" && inSite) openFull(null, false);
+    if (location.hash === "#plan" && inSite) { fromPage = true; openFull(null, false); }
   })();
 
   // ---- from a tour to a place and back. On a tour page, a click on a link to a destination (a place's name in a
@@ -3434,6 +5083,16 @@
       a.querySelector("b").textContent = from.title;
       if (from.day) a.querySelector("span").textContent = "· " + from.day.charAt(0) + from.day.slice(1).toLowerCase();
       a.setAttribute("aria-label", "Back to the " + from.title + (from.day ? ", " + from.day.toLowerCase() : ""));
+      // when the tour is the page just before this one, it is the browser's own Back: one point back on the path,
+      // the tour exactly as they left it (the link is only the way when they came some other way)
+      a.addEventListener("click", function (e) {
+        if (e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || history.length < 2) return;
+        var ref = null;
+        try { ref = d.referrer ? new URL(d.referrer) : null; } catch (err) { ref = null; }
+        if (!ref || ref.origin !== location.origin || ref.pathname !== from.url.split("#")[0]) return;
+        e.preventDefault();
+        history.back();
+      });
     };
     var back = d.createElement("a");
     back.className = "dh-back";
@@ -3863,10 +5522,22 @@
       }
       save();
     };
-    openBtn.addEventListener("click", function () { show(!isOpen); });
-    closeBtn.addEventListener("click", function () { show(false); });
-    cb.addEventListener("click", function (e) { if (e.target === cb) show(false); });   // the dimmed page on phones
-    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && isOpen) show(false); });
+    // on phones, where it covers the page, the open chat is a point on the path: Back closes it, and closing it
+    // with its own buttons steps back off it
+    var openIt = function (quiet) {
+      if (isOpen) return;
+      show(true, quiet);
+      if (phone.matches) path.open("chat", function () { show(false); });
+    };
+    var shutIt = function () {
+      if (!isOpen) return;
+      show(false);
+      path.close("chat");
+    };
+    openBtn.addEventListener("click", function () { if (isOpen) shutIt(); else openIt(); });
+    closeBtn.addEventListener("click", shutIt);
+    cb.addEventListener("click", function (e) { if (e.target === cb) shutIt(); });   // the dimmed page on phones
+    d.addEventListener("keydown", function (e) { if (e.key === "Escape" && isOpen) shutIt(); });
     form.addEventListener("submit", function (e) { e.preventDefault(); send(box.value); });
     box.addEventListener("input", grow);
     box.addEventListener("input", function () { if (live) typed(!!box.value.trim()); });
@@ -3966,8 +5637,8 @@
     }
 
     // ---- for connecting it later
-    api.open = function () { show(true); };
-    api.close = function () { show(false); };
+    api.open = function () { openIt(); };
+    api.close = function () { shutIt(); };
     api.typing = typing;
     api.reply = function (text, name) { theirs(text, name); };
 
@@ -3980,7 +5651,7 @@
     if (msgs.some(function (m) { return m.w === "me"; })) { chips.classList.add("gone"); showNote(true); }
     status();
     grow();
-    if (wasOpen) show(true, true);
+    if (wasOpen) openIt(true);
     // live: catch up with the inquiry box (answers that came while away), then a line while it's lively. A message
     // still on its way when the page changed either got there (it comes back in the news) or is marked not sent.
     var unsent = function () { msgs.forEach(function (m) { if (m.p) failed(m); }); };

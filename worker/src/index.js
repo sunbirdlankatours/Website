@@ -25,6 +25,13 @@
      POST   /api/site/save          {changes: [{path, sha} | {path, delete}], message, expected}
                                     → {commit}   saves them together as one change to the website
      GET    /api/site/status?sha=C  whether the website has been rebuilt with that change yet
+   The tour planner (the admin panel's Planner): tours the team means to make, and notes. Kept here, not in
+   the website's files, so only the team sees them (the website's files are public on GitHub):
+     GET    /api/planner            every planned tour and note
+     POST   /api/planner            {kind, data}                    → {item}   a new one
+     PATCH  /api/planner            {id, data, version}             → {item}   saved, unless someone else
+                                    saved it first (409, with their version)
+     DELETE /api/planner?id=N
    The live chat with travellers, and the phones that ring for it: see chat.js.
 
    Setting it up (once): in Cloudflare, give the Worker a D1 database binding called DB, and the
@@ -125,6 +132,15 @@ function ready(db) {
       db.prepare("CREATE INDEX IF NOT EXISTS sessions_member ON sessions (member)"),
       db.prepare("CREATE TABLE IF NOT EXISTS wrong_tries (sender TEXT NOT NULL, at TEXT NOT NULL)"),
       db.prepare("CREATE INDEX IF NOT EXISTS wrong_tries_sender ON wrong_tries (sender, at)"),
+      db.prepare(`CREATE TABLE IF NOT EXISTS planner (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL DEFAULT 'tour',
+        data TEXT NOT NULL DEFAULT '{}',
+        version INTEGER NOT NULL DEFAULT 1,
+        created TEXT NOT NULL,
+        updated TEXT NOT NULL DEFAULT '',
+        updated_by TEXT NOT NULL DEFAULT ''
+      )`),
       ...chat.tables(db),
     ]).catch(e => { tablesReady = null; throw e; });
   }
@@ -212,6 +228,12 @@ async function handle(request, env, ctx) {
       if (m === "POST") return await addMember(c);
       if (m === "PATCH") return await changeMember(c, me);
       if (m === "DELETE") return await removeMember(c, me);
+    } else if (path === "/api/planner") {
+      const me = await signedIn(c);
+      if (m === "GET") return await listPlans(c);
+      if (m === "POST") return await addPlan(c, me);
+      if (m === "PATCH") return await changePlan(c, me);
+      if (m === "DELETE") return await deletePlan(c);
     } else if (path.startsWith("/api/site/")) {
       const me = await signedIn(c);
       const what = path.slice("/api/site/".length);
@@ -436,6 +458,61 @@ async function deleteLetter(c) {
   if (!id) stop(400, "Which inquiry?");
   await db.prepare("DELETE FROM inquiries WHERE id = ?").bind(id).run();
   chat.ringLater(c, { kind: "inquiries" });
+  return json({ ok: true });
+}
+
+// ------------------------------------------------------------------ the tour planner
+// Each planned tour or note is free-form data written by the admin panel. "version" goes up with every
+// save, and a save only goes through on the version it started from, so nobody overwrites someone else's
+// changes without seeing them.
+const PLAN_KINDS = ["tour", "note"];
+const PLAN_MAX = 20000; // characters of data one item may hold
+
+function planOut(r) {
+  let data = {};
+  try { data = JSON.parse(r.data); } catch (e) { /* keep empty */ }
+  return { id: r.id, kind: r.kind, data, version: r.version, created: r.created, updated: r.updated, updated_by: r.updated_by };
+}
+
+function planData(b) {
+  if (!b.data || typeof b.data !== "object" || Array.isArray(b.data)) stop(400, "Nothing to save.");
+  const s = JSON.stringify(b.data);
+  if (s.length > PLAN_MAX) stop(413, "That is too long to save.");
+  return s;
+}
+
+async function listPlans({ db }) {
+  const rows = (await db.prepare("SELECT * FROM planner ORDER BY id").all()).results || [];
+  return json({ items: rows.map(planOut) });
+}
+
+async function addPlan({ request, db }, me) {
+  const b = await readJson(request);
+  const now = iso();
+  const r = await db.prepare(
+    "INSERT INTO planner (kind, data, version, created, updated, updated_by) VALUES (?, ?, 1, ?, ?, ?) RETURNING *"
+  ).bind(PLAN_KINDS.includes(b.kind) ? b.kind : "tour", planData(b), now, now, me.name || me.email).first();
+  return json({ item: planOut(r) });
+}
+
+async function changePlan({ request, db }, me) {
+  const b = await readJson(request);
+  const id = Number(b.id), version = Number(b.version);
+  if (!id || !version) stop(400, "Which one?");
+  const r = await db.prepare(
+    "UPDATE planner SET data = ?, version = version + 1, updated = ?, updated_by = ? WHERE id = ? AND version = ? RETURNING *"
+  ).bind(planData(b), iso(), me.name || me.email, id, version).first();
+  if (r) return json({ item: planOut(r) });
+  const now = await db.prepare("SELECT * FROM planner WHERE id = ?").bind(id).first();
+  if (!now) stop(404, "That one is not in the planner any more.");
+  stop(409, (now.updated_by || "Someone") + " changed this while you were editing, so your changes were not saved.",
+    { conflict: true, item: planOut(now) });
+}
+
+async function deletePlan({ url, db }) {
+  const id = Number(url.searchParams.get("id"));
+  if (!id) stop(400, "Which one?");
+  await db.prepare("DELETE FROM planner WHERE id = ?").bind(id).run();
   return json({ ok: true });
 }
 

@@ -310,6 +310,16 @@ def tour_stops(t):
     return stops
 
 
+# the language list under the globe: settings.txt "languages:" codes, each in its own words and in English
+LANG_NAMES = {
+    "en": ("English", "English"), "fr": ("Français", "French"), "de": ("Deutsch", "German"), "it": ("Italiano", "Italian"),
+    "es": ("Español", "Spanish"), "nl": ("Nederlands", "Dutch"), "pt": ("Português", "Portuguese"), "ru": ("Русский", "Russian"),
+    "ar": ("العربية", "Arabic"), "zh-CN": ("简体中文", "Chinese"), "zh-TW": ("繁體中文", "Chinese (traditional)"),
+    "ja": ("日本語", "Japanese"), "ko": ("한국어", "Korean"), "hi": ("हिन्दी", "Hindi"), "pl": ("Polski", "Polish"),
+    "sv": ("Svenska", "Swedish"), "da": ("Dansk", "Danish"), "no": ("Norsk", "Norwegian"), "fi": ("Suomi", "Finnish"),
+    "cs": ("Čeština", "Czech"), "he": ("עברית", "Hebrew"), "tr": ("Türkçe", "Turkish"), "uk": ("Українська", "Ukrainian"),
+}
+
 # =============================================================== weather (monsoon dial, month question)
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
@@ -382,6 +392,12 @@ RIDGE_LIFT = 62
 LAND_DRY, LAND_WET, LAND_TEA, LAND_HIGH = "#d2a24c", "#7cb36f", "#3d8a55", "#174f36"
 
 
+def and_list(items):
+    """["a", "b", "c"] -> "a, b and c"."""
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1] if items else ""
+
+
 def parse_months(text, where=""):
     """'Dec-Apr, Jul' -> {11, 0, 1, 2, 3, 6}: month numbers, January = 0. A range may run past December."""
     short = [m[:3].lower() for m in MONTHS]
@@ -406,6 +422,45 @@ def season_code(best, mixed, where=""):
     """12 letters, January first: G = best time, M = mixed weather, R = rainy / off-season."""
     b, m = parse_months(best, where), parse_months(mixed, where)
     return "".join("G" if i in b else "M" if i in m else "R" for i in range(12))
+
+
+# Sunny, mixed or rainy from real rain: content/data/weather-thirds.json (made by tools/weather_data.py from 20 years
+# of CHIRPS rain records), mm of rain a day on average in each third of every month (early: days 1-10, mid: 11-20,
+# late: 21 to the end) at a point in each district and at our destinations. Under SUNNY_MM a day (about 150 mm in a
+# month: mostly short afternoon showers) is sunny, RAINY_MM or more (about 270 mm in a month, monsoon rain) is the
+# rainy season, and mixed is in between. A whole month goes by its average the same way. (5 and 9 were picked by
+# laying the records over the seasons the team knows: they keep those and add what the records show inside them.)
+SUNNY_MM, RAINY_MM = 5.0, 9.0
+
+
+def rain_codes(mm):
+    """36 figures of rain (mm a day; January early, mid, late, then February ...) -> (12 letters for the months,
+    36 letters for the thirds), G sunny, M mixed, R rainy."""
+    letter = lambda x: "G" if x < SUNNY_MM else "R" if x >= RAINY_MM else "M"
+    return "".join(letter(sum(mm[m * 3:m * 3 + 3]) / 3) for m in range(12)), "".join(letter(x) for x in mm)
+
+
+def median(xs):
+    xs = sorted(xs)
+    return (xs[(len(xs) - 1) // 2] + xs[len(xs) // 2]) / 2
+
+
+def route_code(codes):
+    """The weather along a route from its stops' letters (all for the same month or third): G when it's mostly
+    sunny, R when it's mostly rainy, M otherwise (site.js tourWx works it out the same way)."""
+    sc = sum(2 if c == "G" else 1 if c == "M" else 0 for c in codes) / len(codes)
+    return "G" if sc >= 1.5 else "M" if sc >= 0.9 else "R"
+
+
+def read_rain(path):
+    """The rain file (see SUNNY_MM): each district's point {district: {"at": place, "point": [lat, lon], "rain": [36
+    figures]}}, our destinations' own points {name: {"point", "rain"}}, and its credit line; None, {}, "" without it."""
+    if not os.path.exists(path):
+        return None, {}, ""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    ok = lambda rows: {k: v for k, v in (rows or {}).items() if len(v.get("rain") or []) == 36 and len(v.get("point") or []) == 2}
+    return ok(data.get("districts")), ok(data.get("places")), data.get("credit", "")
 
 
 # =============================================================== site data
@@ -443,15 +498,38 @@ class Site:
         self.map = json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else None
         wp = next((p for p in self.pages if p.get("weather_regions")), None)
         if wp:
-            regions, district_region = [], {}
+            # each district's weather from the rain records (read_rain), and each region's from its districts: the
+            # middle one's rain (so one very wet district, like Ratnapura, doesn't make the region's beaches look
+            # rainy). Without the rain file, the months typed in best-time-to-visit.md.
+            rain, rain_places, credit = read_rain(os.path.join(CONTENT, "data", "weather-thirds.json"))
+            regions, district_region, districts, points = [], {}, {}, []
+            for name, r in (rain or {}).items():
+                c12, c36 = rain_codes(r["rain"])
+                districts[name] = {"name": name, "code": c12, "c36": c36, "at": r.get("at", "")}
+                points.append({"name": r.get("at") or name, "ll": r["point"], "code": c12, "c36": c36})
+            # every point with rain records (the districts' and our destinations' own): a place goes by the nearest
+            for name, r in rain_places.items():
+                c12, c36 = rain_codes(r["rain"])
+                points.append({"name": name, "ll": r["point"], "code": c12, "c36": c36})
             for n, row in enumerate(wp["weather_regions"]):
                 name, places, best, mixed, dists = (split_row(row) + [""] * 5)[:5]
-                regions.append({"name": name, "places": places, "code": season_code(best, mixed, "weather region " + name)})
-                for dist in (x.strip() for x in dists.split(",")):
-                    if dist:
-                        district_region[dist] = n
+                typed = season_code(best, mixed, "weather region " + name)
+                ds = [x.strip() for x in dists.split(",") if x.strip()]
+                for dist in ds:
+                    district_region[dist] = n
+                reg = {"name": name, "places": places, "code": typed, "c36": "".join(c * 3 for c in typed)}
+                have = [rain[x]["rain"] for x in ds if rain and x in rain]
+                if have:
+                    reg["code"], reg["c36"] = rain_codes([median([r[k] for r in have]) for k in range(36)])
+                    if reg["code"] != typed:
+                        print("Note: best-time-to-visit.md types %s's months as %s; the rain records say %s (used)"
+                              % (name, typed, reg["code"]))
+                regions.append(reg)
+            for dist, n in district_region.items():   # a district with no rain records takes its region's weather
+                districts.setdefault(dist, {"name": dist, "code": regions[n]["code"], "c36": regions[n]["c36"], "at": ""})
             events = (list(wp.get("weather_events") or []) + [""] * 12)[:12]
-            self.weather = {"url": wp["url"], "regions": regions, "events": events, "district_region": district_region}
+            self.weather = {"url": wp["url"], "regions": regions, "events": events, "district_region": district_region,
+                            "districts": districts, "points": points, "credit": credit if rain else ""}
             if self.map:
                 names = {d["name"] for d in self.map["districts"]}
                 for dist in sorted(set(district_region) - names):
@@ -468,14 +546,24 @@ class Site:
             p.setdefault("url", "/destinations/%s/" % p["slug"])
             ll = [float(x) for x in str(p.get("map", "")).split(",") if x.strip()]
             p["ll"] = ll if len(ll) == 2 else None
-            r = self.weather["district_region"].get(p.get("district")) if self.weather else None
-            p["season"] = self.weather["regions"][r]["code"] if r is not None else None
-            if self.weather and p.get("district") and r is None:
-                print("Warning: %s names a district with no weather region: %s" % (p["slug"], p["district"]))
+            # its weather: the nearest rain records (its own, for most), else its district's
+            dw = self.weather["districts"].get(p.get("district")) if self.weather else None
+            near = self.rain_near(p["ll"]) if p["ll"] else None
+            p["season"] = near["code"] if near else dw["code"] if dw else None
+            if self.weather and p.get("district") and not dw:
+                print("Warning: %s names a district with no weather: %s" % (p["slug"], p["district"]))
             # the name as itineraries write it ("Wilpattu", not "Wilpattu National Park")
             p["short"] = re.sub(r"\s+National Park$", "", p.get("name", ""))
         self.ver = self.asset_version()
         self.year = datetime.date.today().year
+
+    def rain_near(self, ll):
+        """The nearest point with rain records to (latitude, longitude): {"name", "ll", "code", "c36"}, or None."""
+        pts = self.weather["points"] if self.weather else []
+        if not pts or not ll:
+            return None
+        k = math.cos(math.radians(7.8))   # (a degree of longitude is shorter than one of latitude here)
+        return min(pts, key=lambda p: (p["ll"][0] - ll[0]) ** 2 + ((p["ll"][1] - ll[1]) * k) ** 2)
 
     def load_dir(self, name):
         items = []
@@ -571,7 +659,6 @@ ICON = {
     "tripadvisor": '<svg class="brand" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12.006 4.295c-2.67 0-5.338.784-7.645 2.353H0l1.963 2.135a5.997 5.997 0 0 0 4.04 10.43 5.976 5.976 0 0 0 4.075-1.6L12 19.705l1.922-2.09a5.972 5.972 0 0 0 4.072 1.598 6 6 0 0 0 6-5.998 5.982 5.982 0 0 0-1.957-4.432L24 6.648h-4.35a13.573 13.573 0 0 0-7.644-2.353zM12 6.255c1.531 0 3.063.303 4.504.903C13.943 8.138 12 10.43 12 13.1c0-2.671-1.942-4.962-4.504-5.942A11.72 11.72 0 0 1 12 6.256zM6.002 9.157a4.059 4.059 0 1 1 0 8.118 4.059 4.059 0 0 1 0-8.118zm11.992.002a4.057 4.057 0 1 1 .003 8.115 4.057 4.057 0 0 1-.003-8.115zm-11.992 1.93a2.128 2.128 0 0 0 0 4.256 2.128 2.128 0 0 0 0-4.256zm11.992 0a2.128 2.128 0 0 0 0 4.256 2.128 2.128 0 0 0 0-4.256z"/></svg>',
 }
 
-
 class Builder:
     def __init__(self, site):
         self.site = site
@@ -625,8 +712,9 @@ class Builder:
 
     def card_tour(self, t):
         """A tour as a photo tile: its length and main category, its name and its route sit on the photo
-        (site.css .tile). Pointing at it, the photo slowly zooms and the route slides up. data-season
-        (12 letters, January first) lets the month bar on category pages sort and tag the tiles."""
+        (site.css .tile). Pointing at it, the photo slowly zooms and the route slides up. data-wx (36 letters, early
+        January first) and data-wxm (12, January first): the weather along its route (tour_wx), so the month bar on
+        category pages can sort and tag the tiles."""
         stops = tour_stops(t)
         if stops:
             route = " · ".join(stops[:5]) + (" …" if len(stops) > 5 else "")
@@ -644,7 +732,7 @@ class Builder:
         ).format(url=t["url"], img=esc(t.get("image")), kick=esc(kick), title=esc(t["title"]), arrow=ICON["arrow"],
                  route=('<div class="tile-more"><p class="tile-route">%s<span>%s</span></p></div>' % (ICON["pin"], esc(route))
                         if route else ""),
-                 season=' data-season="%s"' % t["season"] if t.get("season") else "")
+                 season=' data-wxm="%s" data-wx="%s"' % self.tour_wx(t) if self.tour_wx(t)[0] else "")
 
     def tour_grid(self, which):
         tours = self.site.tours
@@ -667,87 +755,217 @@ class Builder:
         return '<div class="grid cards3 tiles"%s>%s</div>' % (' id="tours-%s"' % which if which in ("bespoke", "wildlife") else "",
                                                               "".join(self.card_tour(t) for t in tours))
 
+    def moments(self):
+        """The moments (tours.md "moments" and "moment_months"): what people come to see, for the tour finder's
+        "we'd love ___" and the trip letter. Each: key, say (in the sentence), chip (its button), photo, focus,
+        word (the category word it stands in for), and for each month [kind, words]: G sunny or good, S a swap
+        (it's on elsewhere then), M mixed, R rainy, O off; ["", ""] where nothing is known."""
+        if hasattr(self, "_moments"):
+            return self._moments
+        page = next((p for p in self.site.pages if p.get("moments")), None)
+        out, w, spots = [], self.site.weather, self.map_spots()
+        for row in (page or {}).get("moments") or []:
+            key, say, chip, photo, focus, word, places, words = (split_row(row) + [""] * 8)[:8]
+            if not key or not say:
+                continue
+            out.append({"key": key, "say": say, "chip": chip or say[:1].upper() + say[1:], "photo": photo, "focus": focus,
+                        "word": word.lower(), "places": [x.strip() for x in places.split(",") if x.strip()],
+                        "words": [x.strip().replace("’", "'").lower() for x in words.split(",") if x.strip()],
+                        "months": [["", ""] for _ in range(12)]})
+        by = {m["key"]: m for m in out}
+        for mo in out:
+            # the weather at its places (each the nearest rain records'), month by month: "Sunny in Wilpattu in August"
+            regs = []
+            for pl in mo["places"]:
+                xy = spots.get(pl.replace("’", "'").lower())
+                if xy is None:
+                    print("Warning: the moment %r names a place with no map point: %s" % (mo["key"], pl))
+                    continue
+                dw = self.wx_at(xy)
+                if dw:
+                    regs.append((pl, dw["code"]))
+            if not w or not regs:
+                continue
+            where = "there" if len(regs) > 2 else "in " + and_list([pl for pl, _ in regs])
+            for m in range(12):
+                codes = [(pl, code[m]) for pl, code in regs]
+                sun = [pl for pl, c in codes if c == "G"]
+                if len(sun) == len(codes):
+                    mo["months"][m] = ["G", "Sunny %s in %s" % (where, MONTHS[m])]
+                elif sun:
+                    mo["months"][m] = ["G", "Sunny in %s in %s" % (and_list(sun[:3] + (["more"] if len(sun) > 3 else [])), MONTHS[m])]
+                elif any(c == "M" for _, c in codes):
+                    mo["months"][m] = ["M", "Mixed weather %s in %s" % (where, MONTHS[m])]
+                else:
+                    mo["months"][m] = ["R", "The rainy season %s in %s" % (where, MONTHS[m])]
+        for row in (page or {}).get("moment_months") or []:
+            key, months, kind, say = (split_row(row) + [""] * 4)[:4]
+            if key not in by:
+                print("Warning: moment_months names a moment that isn't in moments: %s" % key)
+                continue
+            k = {"good": "G", "swap": "S", "off": "O"}.get(kind.lower(), "G")
+            for m in parse_months(months, "moment_months " + key):
+                by[key]["months"][m] = [k, say]
+        self._moments = out
+        return out
+
+    def tour_moments(self, t):
+        """The keys of the moments a tour has: one of its days stops at one of the moment's places, or its page
+        uses one of the moment's words (whole words)."""
+        norm = lambda x: x.replace("’", "'").lower()
+        stops = [norm(s) for s in tour_stops(t)]
+        text = norm(t.get("title", "") + "\n" + t.get("body", ""))
+        has = lambda word, where: re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), where) is not None
+        return [mo["key"] for mo in self.moments()
+                if any(has(norm(pl), s) for pl in mo["places"] for s in stops) or any(has(wd, text) for wd in mo["words"])]
+
+    # the tour finder's answers (site.js has the same lists, and the trip letter reads them by number: add new
+    # ones at the end)
+    TF_WHO = ["on my own", "a couple", "a family with kids", "a group of friends", "a family with our parents"]
+    TF_LEN = ["a single day", "4 to 6 days", "about a week", "10 to 12 days", "two weeks or more"]
+
     def tour_finder(self):
-        """{{tour-finder}}: the whole of /tours/ in one place. A sentence with four blanks ("We're ___, travelling in
-        ___ for ___, and we'd love ___.") is filled in one quick question at a time, and every tour sits in one
-        numbered list under it. Each answer re-sorts the list (site.js): the tours that fit rise to the top with
-        ticks saying why; the rest drop under "Possible with a few changes" (every tour can be changed). A big
-        photo beside the list shows the tour you point at, and a small month strip on each row shows its best
-        months. "Plan this trip" carries the sentence to the contact form. Without JavaScript the list keeps the
-        usual tour order. The trip words are the categories' "word" (as on the home page wheel)."""
-        tours = self.site.tours
+        """{{tour-finder}}: the whole of /tours/ in one place, in two parts.
+        The sentence: the first time on the page in a visit, "We're ___, travelling in ___, and we'd love ___.
+        We've got ___." fills the screen over blurred trip photos and is filled in one quick question at a time.
+        What they'd love are moments (moments(): the Ella train, a leopard, whales...), since people dream of
+        places and sights, not categories; the length comes last, so its question can say how long the tours with
+        those moments take.
+        The planner: on "Show my tours" each answer leaves the sentence and flies down into its own field in the
+        planner (site.js): who's coming and how long (two drop-downs), the month (a strip of the twelve months with
+        their weather) and the moments (round photo chips). Changing a field re-sorts the tours at once.
+        Under the fields, a slim band says what the month is like: the sunniest regions, and each moment picked with
+        what it's like then ("The whales are off Trincomalee now"), with a link to the month-by-month weather page
+        (where the map is). The tours take the full width under it. Multi-day tours and day trips have a tab each;
+        nothing is greyed out: the best match comes first, and every card says how it fits ("5 of 7 stops sunny in
+        August"). Without JavaScript it is a plain list in the usual tour order."""
+        tours, w = self.site.tours, self.site.weather
         words_of = lambda t: [self.site.cat_by_slug[s].get("word") for s in tour_themes(t) if s in self.site.cat_by_slug]
-        cap = lambda w: w[:1].upper() + w[1:]
-        data = {"words": [c.get("word") for c in self.site.cats if c.get("word")], "months": MONTHS,
-                # (the last one: the tour page's big photo, fetched as soon as a tour is clicked, see site.js)
+        cap = lambda x: x[:1].upper() + x[1:]
+        routes = [self.route_stops(t) for t in tours]
+        wx_page = next((p for p in self.site.pages if p.get("weather_regions")), None)
+        mos = self.moments()
+        # the places with rain records the tours' stops go by, each with its weather (12 letters for the months, 36 for
+        # the thirds)
+        wxp = sorted({d["name"]: d for _, ds in routes for d in ds if d}.values(), key=lambda d: d["name"])
+        dnames = [d["name"] for d in wxp]
+        data = {"words": [mo["key"] for mo in mos], "months": MONTHS, "who": self.TF_WHO, "len": self.TF_LEN,
+                # each tour: title, url, photo, days, length, trip words (its categories'), weather code (its
+                # best_months), summary, the tour page's big photo (fetched as soon as a tour is clicked), its stops,
+                # their weather (numbers in "wxp"), and the moments it has
                 "tours": [[t["title"], t["url"], t.get("image", ""), tour_days(t), t.get("duration", ""), words_of(t),
-                           t.get("season", ""), t.get("summary", ""), t.get("hero_image") or t.get("image", "")] for t in tours],
-                # each trip word's photo (its category's), for the pills and behind the full-screen sentence
-                "photos": {c["word"]: [c.get("image", ""), c.get("focus", "")] for c in self.site.cats if c.get("word")}}
+                           t.get("season", ""), t.get("summary", ""), t.get("hero_image") or t.get("image", ""),
+                           routes[i][0], [dnames.index(d["name"]) if d else None for d in routes[i][1]],
+                           self.tour_moments(t)] for i, t in enumerate(tours)],
+                "wxp": [[d["name"], d["code"], d["c36"]] for d in wxp],
+                "regions": [[r["name"], r["places"], r["code"], r["c36"]] for r in w["regions"]] if w else [],
+                "events": w["events"] if w else [],
+                # each moment: its words in the sentence, its button, the category word it stands in for, and what
+                # it's like in each month; and its photo, for the chips and behind the full-screen sentence
+                "mo": {mo["key"]: [mo["say"], mo["chip"], mo["word"], mo["months"]] for mo in mos},
+                "photos": {mo["key"]: [mo["photo"], mo["focus"]] for mo in mos},
+                # the weather icons on the tours' cards: sunny, mixed, rainy
+                "icons": {"G": ICON["sun"], "M": ICON["cloud-sun"], "R": ICON["rain"]}}
         rows, day_anchor = [], False
         for i, t in enumerate(tours):
-            rid = ""
-            if tour_days(t) == 1 and not day_anchor:   # the old "Day tours" link (/tours/#wildlife) lands here
+            days, rid = tour_days(t), ""
+            if days == 1 and not day_anchor:   # the old "Day tours" link (/tours/#wildlife) lands here
                 rid, day_anchor = ' id="wildlife"', True
+            length = "Day trip" if days == 1 else ("%d days · %d nights" % (days, days - 1) if days else t.get("duration", ""))
+            stops = routes[i][0]
             rows.append(
-                '<li class="tl-row" data-i="{i}"{rid}><a class="tl-link" href="{url}" data-pt-lead="{dur}">'
-                '<span class="tl-n">{n:02d}</span><img class="tl-thumb" src="{img}" alt="" loading="lazy">'
+                '<li class="tl-row" data-i="{i}" data-day="{day}"{rid}><a class="tl-link" href="{url}" data-pt-lead="{lead}">'
+                '<img class="tl-thumb" src="{img}" alt="" loading="lazy">'
                 '<span class="tl-main"><span class="tl-t">{title}</span>'
-                '<span class="tl-why"><span>{dur}</span>{words}</span></span>'
+                '<span class="tl-meta"><span>{length}</span>{words}</span>{route}'
+                '<span class="tl-wx" hidden></span><span class="tl-why" hidden></span></span>'
                 '<span class="tl-ms"><span class="tl-ms-bar" aria-hidden="true">{strip}</span>{best}</span>'
                 '<span class="tl-go" aria-hidden="true">{arrow}</span></a></li>'.format(
-                    i=i, rid=rid, url=t["url"], n=i + 1, img=esc(t.get("image")), title=esc(t["title"]),
-                    dur=esc("Day trip" if tour_days(t) == 1 else t.get("duration", "")),
-                    words="".join("<span>%s</span>" % esc(cap(w)) for w in words_of(t)),
+                    i=i, day=1 if days == 1 else 0, rid=rid, url=t["url"], img=esc(t.get("image")), title=esc(t["title"]),
+                    lead=esc("Day trip" if days == 1 else t.get("duration", "")), length=esc(length),
+                    words="".join("<span>%s</span>" % esc(cap(x)) for x in words_of(t)),
+                    route=('<span class="tl-route">%s</span>' % " <i>→</i> ".join(esc(s) for s in stops)) if len(stops) > 1 else "",
                     # each month's first letter sits in its square, and the best months are written out underneath
                     strip="".join('<i class="%s">%s</i>' % (c, MONTHS[m][0]) for m, c in enumerate(t.get("season", ""))),
                     best=('<span class="tl-ms-best"><b>Best</b> %s</span>' % esc(month_runs(t["season"])))
                     if month_runs(t.get("season", "")) else "", arrow=ICON["arrow"]))
-        # the big photo beside the list: one per tour, stacked, each with its own WebP copies (srcset, added at the
-        # end of the build). Only the first loads with the page; the others load the first time a visitor points
-        # at their tour (site.js turns data-src / data-srcset into src / srcset).
-        pics = "".join('<img{on} {attr}="{img}" data-i="{i}" alt="" sizes="(min-width: 980px) 36vw, 100vw" decoding="async">'.format(
-            on=' class="on"' if i == 0 else "", attr="src" if i == 0 else "data-src", img=esc(t.get("image")), i=i)
-            for i, t in enumerate(tours))
+        n_day = sum(1 for t in tours if tour_days(t) == 1)
+        chips = "".join(
+            # a small square, so the smallest WebP copy does (not a full-screen one); the intro's boxes use this same file
+            '<button type="button" class="tp-w" data-w="{w}" aria-pressed="false"><span class="tp-av"><img src="{img}" alt=""{focus} '
+            'sizes="132px" loading="lazy"></span><span class="tp-wl">{label}</span></button>'.format(
+                w=esc(mo["key"]), img=esc(mo["photo"]), label=esc(mo["chip"]),
+                focus=' style="object-position:%s"' % esc(mo["focus"]) if mo["focus"] else "") for mo in mos)
+        opts = lambda first, items: '<option value="-1">%s</option>%s' % (first, "".join(
+            '<option value="%d">%s</option>' % (k, esc(cap(x))) for k, x in enumerate(items)))
         # the blanks are spans acting as buttons (not <button>s), so a long answer wraps with the sentence
         blank = '<span class="tf-b empty" role="button" tabindex="0" data-q="{q}" aria-label="{label}">{ph}</span>'
-        first = tours[0]
         return (
             '<div class="tf" data-tf>'
             # the first time on this page in a visit, the sentence fills the screen by itself, over blurred trip
             # photos, before any tour shows (site.js lifts it away on "Show my tours"). This runs before the page
-            # is drawn, so the list never flashes up first. Coming back to the page (Back from a tour, or Tours in
-            # the menu) keeps the answers and goes straight to the list. Reloading the page starts again: the
-            # answers and the month are wiped and the sentence shows, empty. The old "Day tours" link (#wildlife)
-            # goes straight to the list; if site.js doesn't arrive, the normal page comes back after a few seconds.
-            '<script>(function(){{try{{var ss=sessionStorage,'
+            # is drawn, so the planner never flashes up first. Coming back to the page (Back from a tour, or Tours in
+            # the menu) keeps the answers and goes straight to the planner, as does the old "Day tours" link
+            # (#wildlife). Reloading the page starts again: the answers and the month are wiped and the sentence
+            # shows, empty. If site.js doesn't arrive, the plain list comes back after a few seconds.
+            '<script>(function(){{try{{var ss=sessionStorage,h=document.documentElement,'
             'nv=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];'
             'if(nv?nv.type==="reload":performance.navigation&&performance.navigation.type===1)'
             '["sbTf","sbTfS","sbMonth"].forEach(function(k){{ss.removeItem(k)}});'
-            'if(location.hash==="#wildlife"||ss.getItem("sbTf"))return;'
-            'var h=document.documentElement;h.classList.add("tf-intro","tf-dark");'
+            # (an answer from the Tours menu's question, ?who=N#find, always opens the sentence, to ask the next question)
+            'if(location.hash==="#wildlife"||ss.getItem("sbTf")&&!(location.hash==="#find"&&/[?&]who=/.test(location.search)))'
+            '{{h.classList.add("tf-after");document.body.classList.remove("over-photo");return}}'
+            'h.classList.add("tf-intro","tf-dark");'
             '"scrollRestoration" in history&&(history.scrollRestoration="manual");'
             'setTimeout(function(){{if(!window.sbTfReady)h.classList.remove("tf-intro","tf-dark")}},6000)}}catch(e){{}}}})();</script>'
             '<div class="tf-bg" aria-hidden="true"></div>'
             '<div class="tf-top" id="find">'
             '<p class="ci-kicker">Find your tour</p>'
-            '<p class="tf-say" aria-live="polite"><span class="tf-me">We’re</span> {b0}, travelling in {b1} for {b2}, '
-            'and <span class="tf-we">we’d</span> love {b3}.</p>'
+            # the moments are asked before the length, so the length question can say how long their tours take
+            '<p class="tf-say" aria-live="polite"><span class="tf-me">We’re</span> {b0}, travelling in {b1}, '
+            'and <span class="tf-we">we’d</span> love {b3}. <span class="tf-got">We’ve</span> got {b2}.</p>'
             '<div class="tf-ask"><div class="tf-ask-head"><p class="tf-q">Who’s coming?</p><p class="tf-step">1 of 4</p></div>'
+            '<p class="tf-hint" hidden></p>'
             '<div class="tf-chips" role="group" aria-label="Answers"></div>'
             '<p class="tf-tools"><button type="button" class="tf-skip">Skip this one</button>'
             '<button type="button" class="tf-reset" hidden>Start again</button>'
-            '<button type="button" class="btn gold tf-show">Show all {n} tours{arrow}</button>'
-            '<a class="btn gold tf-go" href="/contact-us/#plan">Plan this trip{arrow}</a></p></div>'
+            '<button type="button" class="btn gold tf-show">Show all {n} tours{arrow}</button></p></div>'
+            # the other way in, on the same screen: straight to a kind of trip (the category pages, which are also
+            # where Google sends "sri lanka beach holidays" and the like)
+            '<nav class="tf-browse" aria-label="Browse by kind of trip"><p class="tf-browse-t">Know what you want? '
+            'Browse by kind of trip</p><ul class="tf-browse-l">{browse}</ul></nav>'
             '</div>'
-            '<div class="tl" id="bespoke">'
-            '<aside class="tl-side" aria-hidden="true"><figure class="tl-photo"><div class="tl-frame">'
-            '{pics}</div>'
-            '<figcaption><span class="tl-cap-t">{t0}</span><span class="tl-cap-s">{s0}</span></figcaption></figure></aside>'
-            '<div class="tl-col">'
-            '<div class="tl-head"><p class="tf-count" aria-live="polite">All {n} tours</p>'
-            '<p class="mstrip-key tl-key"><span class="G">Best months</span><span class="M">Mixed</span><span class="R">Rainy</span></p></div>'
-            '<ol class="tl-list">{rows}<li class="tl-sep" hidden>Possible with a few changes</li></ol>'
+            '<div class="tp" id="bespoke">'
+            '<div class="tp-bar" role="group" aria-label="Your trip">'
+            '<div class="tp-f tp-f-who"><label class="tp-lab" for="tp-who">Who’s coming</label>'
+            '<span class="tp-sel"><select id="tp-who">{who}</select></span></div>'
+            '<div class="tp-f tp-f-len"><label class="tp-lab" for="tp-len">How long</label>'
+            '<span class="tp-sel"><select id="tp-len">{len}</select></span></div>'
+            # when: a slider through the year in thirds of a month (early, mid, late; site.js draws it), and "Not sure"
+            '<div class="tp-f tp-f-when"><span class="tp-lab" id="tp-when">When</span>'
+            '<div class="tp-when"><div class="sl" data-sl></div>'
+            '<button type="button" class="tp-m tp-any" aria-pressed="true"><span class="tp-m-l">Not sure</span></button></div></div>'
+            # the moments: photo boxes in one row that slides sideways (the ones picked come first)
+            '<div class="tp-f tp-f-love"><p class="tp-lab" id="tp-love">You’d love</p>'
+            '<div class="tp-words" id="tp-words" role="group" aria-labelledby="tp-love">{chips}</div>'
+            # how long our tours with the moments picked take
+            '<p class="tp-hint" aria-live="polite" hidden></p></div>'
+            '</div>'
+            # the month in words: what it's like, and each moment picked then
+            '<div class="tp-wx" aria-live="polite"><div class="tp-wx-top"><p class="tp-wx-m">Pick your month</p>'
+            '<p class="tp-wx-s">Two monsoons, one island: one side of Sri Lanka is always sunny.</p>{wx_go}</div>'
+            '<p class="tp-wx-on" hidden></p><ul class="tp-mo" hidden></ul></div>'
+            '<div class="tp-head">'
+            '<div class="tp-tabs" role="tablist" aria-label="Kind of tour">'
+            '<button type="button" class="tp-tab" role="tab" aria-selected="true" data-t="0">Multi-day tours <span>{n_multi}</span></button>'
+            '<button type="button" class="tp-tab" role="tab" aria-selected="false" data-t="1">Day trips <span>{n_day}</span></button></div>'
+            '<p class="tf-count" aria-live="polite"></p>'
+            '<p class="tp-acts"><button type="button" class="tp-clear" hidden>Clear</button>'
+            '<button type="button" class="tp-share">Share this list</button>'
+            '<a class="btn gold tf-go" href="/contact-us/#plan">Plan this trip{arrow}</a></p>'
+            '</div>'
+            '<div class="tl">'
+            '<ol class="tl-list">{rows}</ol>'
             '<div class="tl-end"><p class="tl-end-say">Not quite it? Every trip we plan is made for the people going.</p>'
             '<a class="btn gold tf-go" href="/contact-us/#plan">Send us your sentence{arrow}</a></div>'
             '</div></div>'
@@ -756,9 +974,14 @@ class Builder:
                  b1=blank.format(q=1, label="When you’re travelling", ph="when?"),
                  b2=blank.format(q=2, label="How long you have", ph="how long?"),
                  b3=blank.format(q=3, label="What you’d love", ph="what?"),
-                 arrow=ICON["arrow"], pics=pics, t0=esc(first["title"]), s0=esc(first.get("summary", "")),
-                 n=len(tours), rows="".join(rows),
-                 data=json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+                 arrow=ICON["arrow"], n=len(tours), n_multi=len(tours) - n_day, n_day=n_day,
+                 browse="".join('<li><a class="tf-bc" href="{u}" aria-label="{name}, {k} tours">{name}<span class="tf-bc-n" aria-hidden="true">{k}</span></a></li>'.format(
+                     u=c["url"], name=esc(c.get("name") or c.get("title", "")), k=len(self.tours_in(c["slug"])))
+                     for c in self.site.cats if self.tours_in(c["slug"])),
+                 who=opts("Anyone", self.TF_WHO), len=opts("Any length", self.TF_LEN), chips=chips,
+                 wx_go=('<a class="tp-wx-go" href="%s">Weather month by month%s</a>' % (wx_page["url"], ICON["arrow"]))
+                 if wx_page and wx_page.get("url") else "",
+                 rows="".join(rows), data=json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
 
     def place_cards(self, which):
         places = self.site.places
@@ -1008,8 +1231,54 @@ class Builder:
 
     def coast_rings(self):
         """The coast and the district borders as rings of points (the district shapes are "M x y l dx dy ..." paths)."""
-        if hasattr(self, "_rings"):
-            return self._rings
+        if not hasattr(self, "_rings"):
+            self._rings = [ring for _, ring in self.district_rings()]
+        return self._rings
+
+    def region_at(self, xy):
+        """The weather region (its number in best-time-to-visit.md) of a point on the island map: the region of the
+        district it lies in, or of the nearest district for a point just off the coast. None without weather."""
+        name = self.district_at(xy) if self.site.weather else None
+        return self.site.weather["district_region"].get(name) if name else None
+
+    def wx_at(self, xy):
+        """The weather at a point on the island map: the nearest point with rain records (Site.rain_near), or
+        without those its district's. {"name", "code" (12 letters), "c36" (36)}, or None."""
+        w = self.site.weather
+        if not w:
+            return None
+        if w["points"] and self.site.map:
+            if not hasattr(self, "_wx_xy"):
+                self._wx_xy = [(self.map_xy(p["ll"]), p) for p in w["points"]]
+            return min(self._wx_xy, key=lambda q: (q[0][0] - xy[0]) ** 2 + (q[0][1] - xy[1]) ** 2)[1]
+        return w["districts"].get(self.district_at(xy))
+
+    def district_at(self, xy):
+        """The district a point on the island map lies in, or the nearest one for a point just off the coast (None
+        without the map)."""
+        if not self.site.map:
+            return None
+        memo = self.__dict__.setdefault("_districts_seen", {})
+        if xy not in memo:
+            memo[xy] = self.find_district(xy)
+        return memo[xy]
+
+    def find_district(self, xy):
+        x, y = xy
+        inside, near = {}, (1e18, None)
+        for name, ring in self.district_rings():
+            for p, q in zip(ring, ring[1:] + ring[:1]):
+                if (p[1] > y) != (q[1] > y) and x < p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]):
+                    inside[name] = not inside.get(name, False)
+                d = (p[0] - x) ** 2 + (p[1] - y) ** 2
+                if d < near[0]:
+                    near = (d, name)
+        return next((n for n, on in inside.items() if on), near[1])
+
+    def district_rings(self):
+        """Each district's outline as rings of points, with the district's name: [(name, ring)]."""
+        if hasattr(self, "_drings"):
+            return self._drings
         rings = []
         for dist in self.site.map["districts"]:
             ring, x, y, cmd = [], 0.0, 0.0, "M"
@@ -1021,12 +1290,12 @@ class Builder:
                     i += 1
                     if cmd in "Zz":
                         if len(ring) > 2:
-                            rings.append(ring)
+                            rings.append((dist["name"], ring))
                         ring = []
                     continue
                 if cmd in "Mm":
                     if len(ring) > 2:
-                        rings.append(ring)
+                        rings.append((dist["name"], ring))
                     x, y = (float(toks[i]), float(toks[i + 1])) if cmd == "M" else (x + float(toks[i]), y + float(toks[i + 1]))
                     ring, cmd, i = [(x, y)], ("L" if cmd == "M" else "l"), i + 2
                     continue
@@ -1039,8 +1308,8 @@ class Builder:
                     y, i = (float(toks[i]) if cmd == "V" else y + float(toks[i])), i + 1
                 ring.append((x, y))
             if len(ring) > 2:
-                rings.append(ring)
-        self._rings = rings
+                rings.append((dist["name"], ring))
+        self._drings = rings
         return rings
 
     def land_spans(self, y):
@@ -1211,9 +1480,33 @@ class Builder:
         mp = self.site.map
         if not mp:
             return ""
-        route, spots = self.tour_route(t), self.map_spots()
         vx, vy, vw, vh = TMAP_VB
-        fs, ls, W = 20, 1.2, mp["width"]
+        W = mp["width"]
+        path, marks, names, _ = self.route_art(t)
+        # a small north arrow in the sea at the bottom right
+        north = ('<g class="tm-north" transform="translate(%g %g)"><path d="M0 -26 7 4 0 -2 -7 4Z"/><text y="22" text-anchor="middle">N</text></g>'
+                 % (W + 10, mp["height"] - 30))
+        label = "Map of Sri Lanka" + (": " + ", ".join(names) if names else "")
+        return (
+            '<figure class="tmap"><svg viewBox="{vb}" role="img" aria-label="{label}"><defs>'
+            '<radialGradient id="tm-glow"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff"/>'
+            '<stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
+            '<mask id="tm-spot" maskUnits="userSpaceOnUse" x="{vx}" y="{vy}" width="{vw}" height="{vh}">'
+            '<circle class="tm-spot" cx="0" cy="0" r="0" fill="url(#tm-glow)"/></mask></defs>'
+            '<image class="tm-art" href="/img/sri-lanka-lines.svg" x="{vx}" y="{vy}" width="{vw}" height="{vh}"/>'
+            '<image class="tm-art tm-sun" href="/img/sri-lanka-lines-sun.svg" x="{vx}" y="{vy}" width="{vw}" height="{vh}" mask="url(#tm-spot)"/>'
+            '{line}{marks}{north}</svg><figcaption class="tm-credit">{credit}</figcaption></figure>'
+        ).format(vb="%g %g %g %g" % TMAP_VB, label=esc(label), vx=vx, vy=vy, vw=vw, vh=vh, marks=marks, north=north,
+                 line=('<path class="tm-edge" d="%s" pathLength="1"/><path class="tm-line" d="%s" pathLength="1"/>' % (path, path))
+                 if path else "", credit=esc(mp.get("credit", "")))
+
+    def route_art(self, t, fs=20, ls=1.2, weather=False):
+        """A tour's route on the island map (in its own units): the line along the roads (ROADS) from stop to stop
+        in the order of the days, smoothed, and a dot and a name at each place, at its first visit (the start in sky
+        blue). weather: each stop also says its weather region (data-r), for the island on /tours/.
+        Returns (path, marks, names, regions): the line ("" for a single place), the dots and names as SVG, and the
+        places' names and weather regions in order."""
+        route, spots = self.tour_route(t), self.map_spots()
         # the line: along the roads between stops, then smoothed (Catmull-Rom turned into curves the browser can
         # draw). Each bend is kept shorter than the hop it's on, so short hops between close towns don't loop.
         pts, at = [], []   # the points the line goes through, and where each stop is among them
@@ -1248,28 +1541,16 @@ class Builder:
                 seen.add(key)
                 stops.append((name, spots[key][0], spots[key][1], along[i] / total))
         names = self.name_spots([(name.upper(), x, y) for name, x, y, _ in stops], fs, ls)
-        marks = []
+        marks, regions = [], []
         for k, ((name, x, y, d), best) in enumerate(zip(stops, names)):
-            marks.append('<g class="tm-stop{start}" style="--d:{d:.3f}"><circle cx="{x:.1f}" cy="{y:.1f}" r="{r}"/>'
+            r = self.region_at((x, y)) if weather else None
+            regions.append(r)
+            marks.append('<g class="tm-stop{start}" style="--d:{d:.3f}"{r}><circle cx="{x:.1f}" cy="{y:.1f}" r="{rad}"/>'
                          '<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="{a}">{txt}</text></g>'.format(
-                             start=" start" if k == 0 else "", d=d, x=x, y=y, r=8 if k == 0 else 6.5,
+                             start=" start" if k == 0 else "", d=d, x=x, y=y, rad=8 if k == 0 else 6.5,
+                             r=' data-r="%s"' % r if r is not None else "",
                              tx=best[0], ty=best[1], a=best[2], txt=esc(name.upper())))
-        # a small north arrow in the sea at the bottom right
-        north = ('<g class="tm-north" transform="translate(%g %g)"><path d="M0 -26 7 4 0 -2 -7 4Z"/><text y="22" text-anchor="middle">N</text></g>'
-                 % (W + 10, mp["height"] - 30))
-        label = "Map of Sri Lanka" + (": " + ", ".join(dict.fromkeys(n for n, _ in route)) if route else "")
-        return (
-            '<figure class="tmap"><svg viewBox="{vb}" role="img" aria-label="{label}"><defs>'
-            '<radialGradient id="tm-glow"><stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff"/>'
-            '<stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
-            '<mask id="tm-spot" maskUnits="userSpaceOnUse" x="{vx}" y="{vy}" width="{vw}" height="{vh}">'
-            '<circle class="tm-spot" cx="0" cy="0" r="0" fill="url(#tm-glow)"/></mask></defs>'
-            '<image class="tm-art" href="/img/sri-lanka-lines.svg" x="{vx}" y="{vy}" width="{vw}" height="{vh}"/>'
-            '<image class="tm-art tm-sun" href="/img/sri-lanka-lines-sun.svg" x="{vx}" y="{vy}" width="{vw}" height="{vh}" mask="url(#tm-spot)"/>'
-            '{line}{marks}{north}</svg><figcaption class="tm-credit">{credit}</figcaption></figure>'
-        ).format(vb="%g %g %g %g" % TMAP_VB, label=esc(label), vx=vx, vy=vy, vw=vw, vh=vh, marks="".join(marks), north=north,
-                 line=('<path class="tm-edge" d="%s" pathLength="1"/><path class="tm-line" d="%s" pathLength="1"/>' % (path, path))
-                 if path else "", credit=esc(mp.get("credit", "")))
+        return path, "".join(marks), [s[0] for s in stops], regions
 
     def name_spots(self, dots, fs, ls=1.2, cw=.66, g=13, room=0, keep=9, clear=False):
         """Where to write each name beside its dot on the engraved island, as (x, y, text-anchor) in TMAP_VB units.
@@ -1562,7 +1843,8 @@ class Builder:
         """The weather facts as JSON for site.js: month names, regions, what's on, and each tour's months."""
         w = self.site.weather
         data = {"months": MONTHS, "guide": w["url"], "events": w["events"],
-                "regions": [[r["name"], r["places"], r["code"]] for r in w["regions"]],
+                # each region: name, places, its months (12 letters) and its thirds of a month (36)
+                "regions": [[r["name"], r["places"], r["code"], r["c36"]] for r in w["regions"]],
                 "tours": [[t["title"], t["url"], t["season"]] for t in self.site.tours if t.get("season")]}
         return '<script type="application/json" id="sb-weather">%s</script>' % (
             json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
@@ -1575,79 +1857,55 @@ class Builder:
         sunny = [r["name"] for r in self.site.weather["regions"] if r["code"][m] == "G"]
         return "Sunniest: " + ", ".join(sunny) if sunny else "Showers almost everywhere"
 
-    @staticmethod
-    def month_scores(tours):
-        """Each month for a group of tours: G (at least half of them are at their best then), R (most are in their
-        rainy months) or M (in between), how many are at their best, and how many of the tours have months at all."""
-        seasons = [t["season"] for t in tours if t.get("season")]
-        n, out = len(seasons), []
-        for i in range(12):
-            g = sum(1 for s in seasons if s[i] == "G")
-            r = sum(1 for s in seasons if s[i] == "R")
-            out.append(("M" if not n else "G" if g * 2 >= n else "R" if r * 2 > n else "M", g, n))
-        return out
+    def month_scores(self, tours):
+        """For a group of tours, how many have sunny weather along their route (tour_wx) in each month and in each
+        third of a month, and how many have any weather at all: (12 numbers, 36 numbers, n)."""
+        wx = [self.tour_wx(t) for t in tours if self.tour_wx(t)[0]]
+        return ([sum(1 for c, _ in wx if c[m] == "G") for m in range(12)],
+                [sum(1 for _, c in wx if c[k] == "G") for k in range(36)], len(wx))
 
     def month_bar(self, tours):
-        """'When are you travelling?' above a category's tours, as a season strip: the twelve months side by side,
-        each in the weather colours of the tour list (gold: at least half of these tours are at their best then;
-        blue: most of them are in their rainy months; sand: in between). Picking a month puts the tours that suit
-        it first (site.js); a yellow sun glides to it. "Any month" puts the tours back in their usual order."""
+        """'When are you travelling?' above a category's tours: the tour finder's when-slider (site.js whenSlider),
+        the year in thirds of a month, the same on every page that asks for a month. Moving it puts the tours that
+        suit the month first (site.js); "Any month" puts them back in their usual order. data-g and data-g3: for each
+        month and each third of a month, how many of the tours have sunny weather along their route then."""
         if not self.site.weather:
             return ""
-        scores = self.month_scores(tours)
-        n = scores[0][2]
-        cells = []
-        for i, m in enumerate(MONTHS):
-            code, g, _ = scores[i]
-            best = ("%d of %d tours at their best" % (g, n)) if n else ""
-            cells.append('<button type="button" class="mb-m %s" data-m="%d" data-g="%d" aria-pressed="false" aria-label="%s%s">'
-                         '<span class="mb-l">%s</span><span class="mb-s" aria-hidden="true">%s</span></button>'
-                         % (code, i, g, m, (": " + best) if best else "", m[:3], m[0]))
+        g12, g36, n = self.month_scores(tours)
         return (
-            '<div class="month-bar" data-grid="#cat-tours" data-n="{n}">'
+            '<div class="month-bar" data-grid="#cat-tours" data-n="{n}" data-g="{gs}" data-g3="{g3}">'
             '<div class="mb-head"><p class="mb-ask">When are you travelling?</p>'
             '<button type="button" class="mb-any" data-m="-1" aria-pressed="true">Any month</button>'
             '<a class="mb-guide" href="{url}">Month-by-month guide{arrow}</a></div>'
-            '<div class="mb-strip" role="group" aria-label="Travel month">{cells}<span class="mb-sun" aria-hidden="true"></span></div>'
-            '<div class="mb-foot"><p class="mb-note" aria-live="polite">Pick your month and we’ll put the tours that suit it first.</p>'
-            '<p class="mb-key" aria-hidden="true"><span class="G">Best for these tours</span><span class="M">Mixed</span><span class="R">Rainy</span></p></div>'
+            '<div class="mb-when"><div class="sl"></div></div>'
+            '<div class="mb-foot"><p class="mb-note" aria-live="polite">Pick your month and we’ll put the tours that suit it first.</p></div>'
             '</div>'
-        ).format(url=self.site.weather["url"], arrow=ICON["arrow"], n=n, cells="".join(cells))
+        ).format(url=self.site.weather["url"], arrow=ICON["arrow"], n=n, gs=",".join(map(str, g12)), g3=",".join(map(str, g36)))
 
     def month_ask(self, c):
         """Full-screen 'When are you travelling?' on the category's own photo. site.js opens it only when the visitor
         has just clicked through from another page of this site and hasn't picked a month yet - never for someone
         arriving straight from Google (search engines penalise pages that open with a pop-up).
-        The twelve months stand in one row of glass tiles, each with the weather these tours have then (a sun: at
-        least half of them are at their best; a sun behind a cloud: mixed; rain: most are in their rainy months).
-        Pointing at a month says how many of the tours are at their best and which parts of the island are sunniest
-        (site.js); picking one lights it up, then the question lifts away and the tours below are sorted for it."""
+        The month is the tour finder's when-slider in white (site.js whenSlider), the same on every page that asks
+        for a month. Moving it says how many of the tours are at their best and which parts of the island are
+        sunniest (site.js); "Show my tours" then lifts the question away and the tours below are sorted for it."""
         if not self.site.weather:
             return ""
         focus = ' style="object-position:%s"' % esc(c["focus"]) if c.get("focus") else ""
-        scores = self.month_scores(self.tours_in(c["slug"]))
-        n = scores[0][2]
-        words = {"G": "Best", "M": "Mixed", "R": "Rainy"}
-        icons = {"G": ICON["sun"], "M": ICON["cloud-sun"], "R": ICON["rain"]}
-        cells = "".join(
-            '<button type="button" class="ma-m {code}" data-m="{i}" data-g="{g}" style="--i:{i}" aria-label="{label}">'
-            '<span class="ma-ic">{icon}</span><span class="ma-l">{short}</span><span class="ma-w">{word}</span></button>'.format(
-                code=code, i=i, g=g, icon=icons[code], short=MONTHS[i][:3], word=words[code],
-                label="%s: %s%s" % (MONTHS[i], words[code].lower(), ", %d of %d tours at their best" % (g, n) if n else ""))
-            for i, (code, g, _) in enumerate(scores))
-        say = ("The sun marks the best months for %s." % ("this tour" if n == 1 else "these %d tours" % n)
-               if n else "Pick your month and we will put the tours that suit it first.")
+        g12, g36, n = self.month_scores(self.tours_in(c["slug"]))
         return (
-            '<div class="month-ask" role="dialog" aria-modal="true" aria-labelledby="ma-title" data-n="{n}" hidden>'
+            '<div class="month-ask" role="dialog" aria-modal="true" aria-labelledby="ma-title" data-n="{n}" data-g="{gs}" data-g3="{g3}" hidden>'
             '<img class="ma-photo" src="{img}" alt=""{focus}><div class="ma-shade"></div>'
             '<div class="ma-box"><p class="ma-kicker">{name}</p>'
             '<h2 class="ma-title" id="ma-title">When are you <em>travelling?</em></h2>'
             '<p class="ma-text">Sri Lanka has two monsoons, so one side of the island is always sunny. '
             'Pick your month and we will put the tours that suit it first.</p>'
-            '<div class="ma-months" role="group" aria-label="Travel month">{cells}</div>'
-            '<p class="ma-say">{say}</p>'
-            '<p class="ma-foot"><button type="button" class="ma-skip">Not sure yet</button></p></div></div>'
-        ).format(n=n, img=esc(c.get("image")), focus=focus, name=esc(c.get("name")), cells=cells, say=esc(say))
+            '<div class="ma-when"><div class="sl"></div></div>'
+            '<p class="ma-say"></p>'
+            '<p class="ma-foot"><button type="button" class="ma-skip">Not sure yet</button>'
+            '<button type="button" class="btn gold ma-go" hidden>Show my tours{arrow}</button></p></div></div>'
+        ).format(n=n, gs=",".join(map(str, g12)), g3=",".join(map(str, g36)), img=esc(c.get("image")), focus=focus, name=esc(c.get("name")),
+                 arrow=ICON["arrow"])
 
     def dial_info(self, m):
         """The changing part of the panel beside the monsoon map for month m (site.js redraws it the same way)."""
@@ -1665,31 +1923,24 @@ class Builder:
                  guide=guide, id=MONTHS[m].lower(), name=MONTHS[m], arrow=ICON["arrow"])
 
     def island_map(self, m):
-        """Sri Lanka's 25 districts as an SVG, each coloured by its weather region's month m (G sunny, M mixed,
-        R rainy), with the province borders drawn over them and rain falling only over the rainy districts."""
+        """Sri Lanka's 25 districts as an SVG, each coloured by its own weather in month m (G sunny, M mixed,
+        R rainy; for site.js, data-c holds all twelve months and data-c3 the 36 thirds of a month: early, mid and
+        late January first), with the province borders drawn over them and rain falling only over the rainy
+        districts."""
         mp, w = self.site.map, self.site.weather
         if not mp:
             return ""
         paths, rainy = [], []
         for dist in mp["districts"]:
-            r = w["district_region"].get(dist["name"])
-            s = w["regions"][r]["code"][m] if r is not None else "M"
+            dw = w["districts"].get(dist["name"]) or {"code": "M" * 12, "c36": "M" * 36}
+            s = dw["code"][m]
             pid = "dm-" + re.sub(r"[^a-z]+", "-", dist["name"].lower()).strip("-")
             if s == "R":
                 rainy.append(pid)
-            paths.append('<path class="dm-d {s}" id="{id}" data-r="{r}" data-name="{n}" data-prov="{p}" d="{d}">'
+            paths.append('<path class="dm-d {s}" id="{id}" data-c="{c}" data-c3="{c3}" data-name="{n}" data-prov="{p}" d="{d}">'
                          '<title>{n} District, {p} Province</title></path>'.format(
-                             s=s, id=pid, r="" if r is None else r, n=esc(dist["name"]), p=esc(dist["province"]), d=dist["d"]))
-        # rain: raindrops - small rings that open and fade at scattered spots, like drops landing on water. They
-        # cover the whole island but only show inside the rainy districts (the clip). Positions and start times
-        # are spread out evenly with the golden ratio, so they look random but are the same on every build.
-        W, H, GOLD = mp["width"], mp["height"], 0.6180339887
-        drops = []
-        for k in range(70):
-            x = (k * GOLD % 1) * (W - 30) + 15
-            y = ((k + 0.5) / 70) * (H - 30) + 15
-            drops.append('<circle class="dm-drop" cx="%.0f" cy="%.0f" r="%d" style="animation-delay:%.2fs"/>'
-                         % (x, y, 20 + (k * 7) % 11, (k * GOLD * 2.8) % 2.8))
+                             s=s, id=pid, c=dw["code"], c3=dw["c36"], n=esc(dist["name"]), p=esc(dist["province"]), d=dist["d"]))
+        W, H = mp["width"], mp["height"]
         return (
             '<svg class="dial-map" viewBox="0 0 {w} {h}" role="img" aria-label="Map of Sri Lanka’s 25 districts and 9 '
             'provinces, coloured by the weather in the chosen month">'
@@ -1698,27 +1949,76 @@ class Builder:
             '<g class="dm-rain" clip-path="url(#dm-rain-clip)">{drops}</g>'
             '<path class="dm-prov" d="{prov}"/></svg>'
         ).format(w=W, h=int(H), uses="".join('<use href="#%s"/>' % u for u in rainy), paths="".join(paths),
-                 drops="".join(drops), prov=mp["province_lines"])
+                 drops=self.rain_drops(), prov=mp["province_lines"])
+
+    def rain_drops(self):
+        """Raindrops for the weather maps: small rings that open and fade at scattered spots, like drops landing on
+        water. They cover the whole island; each map clips them to its rainy districts. Positions and start times are
+        spread out evenly with the golden ratio, so they look random but are the same on every build."""
+        W, H, GOLD = self.site.map["width"], self.site.map["height"], 0.6180339887
+        drops = []
+        for k in range(70):
+            x = (k * GOLD % 1) * (W - 30) + 15
+            y = ((k + 0.5) / 70) * (H - 30) + 15
+            drops.append('<circle class="dm-drop" cx="%.0f" cy="%.0f" r="%d" style="animation-delay:%.2fs"/>'
+                         % (x, y, 20 + (k * 7) % 11, (k * GOLD * 2.8) % 2.8))
+        return "".join(drops)
+
+    def route_stops(self, t):
+        """A tour's places in the order of its days, once each, and the weather at each (wx_at: "5 of 7 stops sunny
+        in late August" on /tours/): (names, weathers). Day tours have their one place."""
+        spots, names, wxs, seen = self.map_spots(), [], [], set()
+        for name, key in self.tour_route(t):
+            if key not in seen:
+                seen.add(key)
+                names.append(name)
+                wxs.append(self.wx_at(spots[key]))
+        return names, wxs
+
+    def tour_wx(self, t):
+        """How a tour's weather goes through the year, from its stops' (route_code): (12 letters for the months, 36
+        for the thirds). A tour with no stops on the map goes by its own best_months."""
+        if not hasattr(self, "_tour_wx"):
+            self._tour_wx = {}
+        if t["slug"] not in self._tour_wx:
+            ds = [d for d in self.route_stops(t)[1] if d]
+            if ds:
+                out = ("".join(route_code([d["code"][m] for d in ds]) for m in range(12)),
+                       "".join(route_code([d["c36"][k] for d in ds]) for k in range(36)))
+            else:
+                s = t.get("season") or ""
+                out = (s, "".join(c * 3 for c in s))
+            self._tour_wx[t["slug"]] = out
+        return self._tour_wx[t["slug"]]
 
     def monsoon_dial(self):
-        """{{monsoon-dial}}: the map of Sri Lanka inside a ring of the twelve months. A small sun travels round the
-        ring to the chosen month, the districts turn sunny, mixed or rainy, and the panel beside it shows what's on
-        and the tours at their best. Opens on January; site.js turns it to the visitor's month (or this month)."""
+        """{{monsoon-dial}}: the map of Sri Lanka inside a ring of the twelve months, each month's slice cut in three
+        by small marks (early, mid, late). A small sun travels round the ring to the chosen part of a month, the
+        districts turn sunny, mixed or rainy, and the panel beside it shows what's on and the tours at their best.
+        Choosing: a month's name (its part stays), dragging the sun or clicking the ring, the Early · Mid · Late
+        switch under the month's name, arrow keys, and on the home page the scroll wheel (site.js). Opens on January;
+        site.js turns it to the visitor's month (or today)."""
         if not self.site.weather:
             return ""
         months = "".join(
             '<button type="button" class="dial-m{on}" style="--i:{i}" data-m="{i}" aria-label="{n}" aria-pressed="{p}">{s}</button>'.format(
                 on=" on" if i == 0 else "", i=i, n=n, p="true" if i == 0 else "false", s=n[:3]) for i, n in enumerate(MONTHS))
-        credit = self.site.map.get("credit") if self.site.map else ""
+        # the marks on the ring: between the months (half-way between two names), and between early, mid and late
+        ticks = "".join('<i class="dial-tk%s" style="--a:%ddeg"></i>' % (" m" if k % 3 == 0 else "", k * 10 - 15) for k in range(36))
+        credit = " · ".join(x for x in (self.site.weather.get("credit"), self.site.map.get("credit") if self.site.map else "") if x)
         return (
             '<div class="dial-wrap" data-dial>'
             '<div class="dial" role="group" aria-label="Choose a month"><span class="dial-ring" aria-hidden="true"></span>'
-            '<span class="dial-sun" aria-hidden="true"><i></i></span>{months}{map}<p class="dial-tip" hidden></p></div>'
-            '<div class="dial-info" aria-live="polite"><p class="dial-name">{name}</p><p class="dial-sum">{sum}</p>'
+            '<span class="dial-ticks" aria-hidden="true">{ticks}</span>'
+            '<span class="dial-sun" aria-hidden="true"><i title="Drag me round the year"></i></span>{months}{map}<p class="dial-tip" hidden></p></div>'
+            '<div class="dial-info" aria-live="polite"><div class="dial-head"><p class="dial-name">{name}</p>'
+            '<p class="dial-part" role="group" aria-label="Which part of the month" hidden>'
+            '<button type="button" data-p="0" aria-pressed="false">Early</button><button type="button" data-p="1" aria-pressed="true">Mid</button>'
+            '<button type="button" data-p="2" aria-pressed="false">Late</button></p></div><p class="dial-sum">{sum}</p>'
             '<p class="dial-legend"><span class="G">Sunny</span><span class="M">Mixed</span><span class="R">Rainy</span></p>'
             '<div class="dial-detail">{info}</div></div></div>'
             '{credit}{data}'
-        ).format(months=months, map=self.island_map(0), name=MONTHS[0], sum=esc(self.sunny_line(0)), info=self.dial_info(0),
+        ).format(months=months, ticks=ticks, map=self.island_map(0), name=MONTHS[0], sum=esc(self.sunny_line(0)), info=self.dial_info(0),
                  credit='<p class="map-credit">%s</p>' % esc(credit) if credit else "", data=self.weather_data())
 
     def island_dial(self):
@@ -1984,16 +2284,121 @@ class Builder:
                          % (esc(img), esc(title), ICON["pin"], esc(place)))
         return '<div class="grid events">%s</div>' % "".join(cards)
 
-    def testimonials(self):
-        cards = []
+    # who a guest travelled with (testimonials.txt "who"): key, filter button, word under the name, and the
+    # heading on a tour page while that button is pressed
+    GUEST_WHO = [("family", "Families", "Family", "Families who travelled with us"),
+                 ("couple", "Couples", "Couple", "Couples who travelled with us"),
+                 ("friends", "Friends", "Friends", "Friends who travelled with us"),
+                 ("solo", "On their own", "On their own", "Guests who travelled on their own")]
+    # a tour page opens on the guests who travelled like the tour's main category suggests (the trips are all
+    # tailor-made, so no review is "of" a tour: the heading says who they were, never "reviews of this tour")
+    TOUR_GUESTS = {"family-holidays": "family", "honeymoon-luxury": "couple"}
+    STAR = ('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.8-4.9 4.6 1.2 6.5L12 17.3'
+            'l-5.8 3.2 1.2-6.5L2.5 9.4l6.6-.8z"/></svg>')
+
+    def testimonials(self, tour=None):
+        """Guests' words (home and About, and on each tour page with `tour`). One big quote at a time (site.js
+        turns them); under it every guest's face in a row, newest trip first, with a year mark where the year
+        changes; above it "Families / Couples / Friends" buttons (only kinds with 3 or more guests); below it the
+        Tripadvisor score from settings.txt.
+        On a tour page the guests Rohana marked as close to this tour (the "tours" column) come first, and the
+        button for the tour's kind of traveller starts pressed (TOUR_GUESTS); 3 or more marked guests get their
+        own "Trips like this" button, pressed first.
+        content/testimonials.txt: name | review | photo | from | travelled | who | stars | link | tours"""
+        mon = {m: k for k, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+
+        def when(s):
+            m = re.match(r"\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{4})", s or "")
+            return (int(m.group(2)), mon.get(m.group(1).lower(), 0)) if m else (0, 0)
+
+        def letter(n):
+            m = re.search(r"[A-Za-z]", n)
+            return (m.group(0) if m else n[:1]).upper()
+
+        slug = tour["slug"] if tour else None
+        rows = []
         for row in self.site.testimonials:
-            name, quote_, photo = (row + ["", "", ""])[:3]
-            pic = '<img src="%s" alt="" loading="lazy">' % esc(photo) if photo else '<span class="avatar">%s</span>' % esc(name[:1].upper())
-            cards.append('<figure class="quote"><blockquote>“%s”</blockquote><figcaption>%s<span><strong>%s</strong>Traveller</span></figcaption></figure>'
-                         % (esc(quote_), pic, esc(name)))
-        ta = ('<p class="center"><a class="btn outline" href="%s" target="_blank" rel="noopener">Read our reviews on TripAdvisor</a></p>'
-              % esc(self.s.get("tripadvisor"))) if self.s.get("tripadvisor") else ""
-        return '<div class="quotes">%s</div>%s' % ("".join(cards), ta)
+            name, quote_, photo, frm, went, who, stars, link, tours = (row + [""] * 9)[:9]
+            if name and quote_:
+                near = bool(slug) and slug in [s.strip().lower() for s in tours.split(",")]
+                rows.append(dict(name=name, quote=quote_, photo=photo, frm=frm, went=went,
+                                 who=who.strip().lower(), stars=stars, link=link, near=near))
+        rows.sort(key=lambda r: when(r["went"]), reverse=True)   # newest trip first (a stable sort: same month keeps file order)
+        said = {k: one for k, many, one, title in self.GUEST_WHO}
+        star = self.STAR
+        near = ' data-near=""'
+        cards, faces, year = [], [], None
+        for i, r in enumerate(rows):
+            pic = ('<img src="%s" alt="" loading="lazy">' % esc(r["photo"])) if r["photo"] else \
+                '<span class="avatar">%s</span>' % esc(letter(r["name"]))
+            meta = " · ".join(x for x in (r["frm"], r["went"], said.get(r["who"], "")) if x) or "Traveller"
+            try:
+                n = max(0, min(5, int(float(r["stars"]))))
+            except ValueError:
+                n = 0
+            stars = ('<span class="gw-stars" role="img" aria-label="%d out of 5 stars">%s%s</span>'
+                     % (n, '<i class="on">%s</i>' % star * n, '<i>%s</i>' % star * (5 - n))) if n else ""
+            more = ('<a class="gw-more" href="%s" target="_blank" rel="noopener">Read the full review</a>'
+                    % esc(r["link"])) if r["link"] else ""
+            # the stars and the link sit under the name, so the guest is one block, not three rows
+            cards.append('<figure class="quote" data-who="%s"><blockquote>“%s”</blockquote>'
+                         '<figcaption>%s<span><strong>%s</strong><em>%s</em>%s</span></figcaption></figure>'
+                         % (esc(r["who"]), esc(r["quote"]), pic, esc(r["name"]), esc(meta),
+                            ('<i class="gw-src">%s%s</i>' % (stars, more)) if stars or more else ""))
+            y = when(r["went"])[0]
+            if y and y != year:
+                faces.append('<span class="gw-yr" aria-hidden="true">%d</span>' % y)
+                year = y
+            faces.append('<button type="button" class="gw-f%s" data-i="%d" data-who="%s"%s aria-label="%s" tabindex="%d">%s</button>'
+                         % ("" if r["photo"] else " gw-l", i, esc(r["who"]), near if r["near"] else "",
+                            esc(r["name"] + (", " + r["went"] if r["went"] else "")), 0 if i == 0 else -1,
+                            ('<img src="%s" alt="" loading="lazy">' % esc(r["photo"])) if r["photo"] else esc(letter(r["name"]))))
+        kinds = [(k, many, sum(1 for r in rows if r["who"] == k), title) for k, many, one, title in self.GUEST_WHO]
+        kinds = [x for x in kinds if x[2] >= 3]
+        close = sum(1 for r in rows if r["near"])
+        if close >= 3:
+            kinds.insert(0, ("near", "Trips like this", close, "Guests on trips like this one"))
+        # which button starts pressed: on a tour page the marked guests, else the tour's kind of traveller
+        start = ""
+        if tour:
+            main = (tour_themes(tour) or [""])[0]
+            for k in ("near", self.TOUR_GUESTS.get(main)):
+                if any(x[0] == k for x in kinds):
+                    start = k
+                    break
+        btn = '<button type="button" data-who="%s" aria-pressed="%s"%s>%s <span>%d</span></button>'
+        say = (lambda t: ' data-title="%s"' % esc(t)) if tour else (lambda t: "")
+        who = ('<div class="gw-who" role="group" aria-label="Show reviews from">%s%s</div>'
+               % (btn % ("", "true" if not start else "false", say("Guests who travelled with us"), "Everyone", len(rows)),
+                  "".join(btn % (k, "true" if k == start else "false", say(title), esc(many), c)
+                          for k, many, c, title in kinds))) if kinds else ""
+        nav = ('<div class="ab-qnav gw-nav"><button type="button" class="ab-qprev" aria-label="Previous review">%s</button>'
+               '<div class="gw-faces" role="group" aria-label="Our guests, newest trip first">%s</div>'
+               '<button type="button" class="ab-qnext" aria-label="Next review">%s</button></div>'
+               % (ICON["arrow"], "".join(faces), ICON["arrow"])) if len(rows) > 1 else ""
+        # phones have no arrows: this line says the row moves (site.js keeps the number in step with the filter)
+        if nav:
+            nav += '<p class="gw-swipe" aria-hidden="true">Swipe to see all <b>%d</b> guests%s</p>' % (len(rows), ICON["arrow"])
+        ta, score, count = self.s.get("tripadvisor"), self.s.get("tripadvisor_rating", ""), self.s.get("tripadvisor_reviews", "")
+        rate = ""
+        if ta:
+            words = ("<strong>%s</strong> out of 5 from %s reviews on Tripadvisor" % (esc(score), esc(count)) if score and count
+                     else "Read all our reviews on Tripadvisor")
+            rate = ('<p class="gw-rate"><a href="%s" target="_blank" rel="noopener">%s<span>%s</span></a></p>'
+                    % (esc(ta), ICON["tripadvisor"], words))
+        # the small line that fills while a guest is shown: when it is full the next one comes (site.js)
+        clock = '<div class="gw-clock" aria-hidden="true"><i></i></div>' if nav else ""
+        return '<div class="gw">%s<div class="quotes">%s</div>%s%s%s</div>' % (who, "".join(cards), clock, nav, rate)
+
+    def tour_guests(self, t):
+        """Guests' words on a tour page, between the day-by-day plan and the enquiry form. The heading names who
+        the shown guests are (it follows the pressed button, site.js), never "reviews of this tour"."""
+        if not self.site.testimonials:
+            return ""
+        gw = self.testimonials(t)
+        m = re.search(r'aria-pressed="true" data-title="([^"]*)"', gw)
+        return ('<section class="band guests tour-guests" id="guests"><div class="wrap"><p class="kicker">Guests’ words</p>'
+                '<h2 class="gw-title">%s</h2>%s</div></section>' % (m.group(1) if m else "Guests who travelled with us", gw))
 
     def partners(self):
         logos = []
@@ -2076,7 +2481,8 @@ class Builder:
         ).format(subject=esc(subject), opts="".join(opts), wa=esc(self.s.get("whatsapp")))
 
     def letter(self, tour=None):
-        """{{letter}}: the trip request as a letter to us. Every blue word is a blank, filled one after another in the
+        """{{letter}}: the trip request as a letter to us (Contact; and every tour page with `tour`, which writes the
+        tour in and starts the days slider at its length). Every blue word is a blank, filled one after another in the
         order of the sentence from one small panel (a bottom sheet on phones): who's coming, their country (picked
         from a list), when, the exact number of days and nights (a slider), what they'd love, their email and number,
         a P.S. and their name. Answers given earlier in the visit (the tour finder, the month question) are already
@@ -2086,10 +2492,13 @@ class Builder:
         and "Send it on WhatsApp instead" opens WhatsApp with the same letter written out. Without JavaScript, or
         for anyone who prefers it, the plain form (form()) is right underneath."""
         s = self.s
-        cats = [c for c in self.site.cats if c.get("word")]
-        data = {"words": [c["word"] for c in cats], "months": MONTHS,
-                "photos": {c["word"]: [c.get("image", ""), c.get("focus", "")] for c in cats},
-                "tours": [t["title"] for t in self.site.tours], "tour": tour["title"] if tour else ""}
+        mos = self.moments()   # "what would make it perfect?": the same moments as the tour finder's
+        data = {"words": [mo["key"] for mo in mos], "months": MONTHS,
+                "mo": {mo["key"]: [mo["say"], mo["chip"], mo["word"]] for mo in mos},
+                "photos": {mo["key"]: [mo["photo"], mo["focus"]] for mo in mos},
+                "tours": [t["title"] for t in self.site.tours], "tour": tour["title"] if tour else "",
+                # on a tour page the days slider starts at the tour's own length (the guest still sets it)
+                "days": tour_days(tour) if tour else 0}
         # a span, not a button, so a long answer wraps onto the next line like the words around it (site.js makes
         # Enter and Space work on it as on a button)
         blank = '<span role="button" tabindex="0" class="tf-b lt-b empty" data-q="{q}" aria-haspopup="dialog" aria-expanded="false">{ph}</span>'
@@ -2108,7 +2517,7 @@ class Builder:
             '<button type="button" class="lt-close" aria-label="Close the letter">×</button></div>'
             '<div class="lt-main"><div class="lt-stage">'
             '<article class="lt-paper" aria-label="Your letter to Sunbird Lanka Tours">'
-            '<header class="lt-head"><p class="lt-to">To Sunbird Lanka Tours<br>Wattala, Sri Lanka</p><p class="lt-date"></p></header>'
+            '<header class="lt-head"><p class="lt-to">To Sunbird Lanka Tours<br>Sri Lanka</p><p class="lt-date"></p></header>'
             '<div class="lt-body">'
             '<p>Dear Sunbird team,</p>'
             '<p><span data-t="me">We’re</span> {who} from {country}, hoping to visit Sri Lanka {when} {len}. '
@@ -2119,16 +2528,36 @@ class Builder:
             '<p class="lt-sign">Warm wishes,<br><span class="lt-name">{name}</span></p>'
             '<input type="checkbox" name="botcheck" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">'
             '</div></article>'
-            # the airmail envelope the letter folds into (drawn in CSS; it shows only while sending)
-            '<div class="lt-env" aria-hidden="true"><div class="lt-env-back"></div>'
-            '<div class="lt-env-front"><p class="lt-env-from"></p><p class="lt-env-to">Sunbird Lanka Tours<br>Wattala, Sri Lanka</p></div>'
-            '<div class="lt-env-flap"></div><div class="lt-stamp"><img alt=""><span>ශ්‍රී ලංකා</span></div>'
-            '<svg class="lt-mark" viewBox="0 0 150 64"><g fill="none" stroke="currentColor" stroke-width="1.6">'
-            '<circle cx="32" cy="32" r="28"/><circle cx="32" cy="32" r="21"/>'
-            '<path d="M66 20c8-5 16 5 24 0s16 5 24 0 16 5 24 0M66 32c8-5 16 5 24 0s16 5 24 0 16 5 24 0M66 44c8-5 16 5 24 0s16 5 24 0 16 5 24 0"/></g>'
+            # the airmail envelope the letter is folded into while it is sent (site.js seal; drawn in CSS), in pale airmail
+            # paper with a striped border. Side a: the open envelope (its inside, the flap with its yellow lining, the
+            # pocket the letter drops into, with its seams). Side b, once it is turned over, laid out on one margin: who
+            # it is from (top left), the stamp with the postmark over it (top right), the address (the largest thing on
+            # it) and the airmail label (bottom left). The postmark is in uneven ink (lt-ink).
+            '<div class="lt-env" aria-hidden="true"><div class="lt-env-shade"></div><div class="lt-env-card">'
+            '<div class="lt-env-a"><div class="lt-env-in"></div>'
+            '<div class="lt-env-flap"><i class="lt-flap-in"></i><i class="lt-flap-out"></i></div>'
+            '<div class="lt-env-pocket"><i></i><svg viewBox="0 0 160 100" preserveAspectRatio="none">'
+            '<path class="lt-seam-f" d="M0 100L80 60L160 100Z"/><path class="lt-seam-h" d="M1.5 100L80 61L158.5 100"/><path d="M0 100L80 60L160 100"/></svg></div></div>'
+            '<div class="lt-env-b"><div class="lt-env-face"></div>'
+            '<p class="lt-env-from"><b>From</b><span class="lt-from-n"></span><span class="lt-from-c"></span></p>'
+            '<p class="lt-env-to"><span>Sunbird Lanka Tours</span><b>Sri Lanka</b></p>'
+            '<p class="lt-env-label"><b>Par avion</b><span>By air mail</span></p>'
+            # (the postmark lives in the stamp's wrapper, drawn after the stamp: as a sibling, Chrome drew the stamp's
+            # photo over it during the send-off)
+            '<div class="lt-stamp-w"><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div>'
+            '<svg class="lt-mark" viewBox="0 0 200 100"><defs><filter id="lt-ink" x="-5%" y="-5%" width="110%" height="110%">'
+            '<feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" result="n"/>'
+            '<feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.75" result="m"/>'
+            '<feComposite in="SourceGraphic" in2="m" operator="in"/></filter>'
+            '<path id="lt-mark-arc" d="M18.05 61.6A34 34 0 1 1 81.95 61.6"/></defs><g filter="url(#lt-ink)">'
+            '<g fill="none" stroke="currentColor" stroke-width="1.7">'
+            '<circle cx="50" cy="50" r="44"/><circle cx="50" cy="50" r="29"/>'
+            '<path d="M98 31q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 44q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0'
+            'M98 57q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 70q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0"/></g>'
             '<g fill="currentColor" stroke="none" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600">'
-            '<text class="lt-mark-d" x="32" y="31" font-size="9"></text><text class="lt-mark-y" x="32" y="42" font-size="8"></text></g></svg>'
-            '</div></div>'
+            '<text font-size="10" letter-spacing=".6"><textPath href="#lt-mark-arc" startOffset="50%">SUNBIRDTOURS.LK</textPath></text>'
+            '<text class="lt-mark-d" x="50" y="53" font-size="13"></text><text class="lt-mark-y" x="50" y="66" font-size="10.5" font-weight="500"></text></g></g></svg></div>'
+            '</div></div></div></div>'
             '</div>'
             '<div class="lt-foot"><button type="button" class="btn gold lt-start">Start my letter</button>'
             '<p class="lt-note">We reply within 24 hours. <button type="button" class="lt-plain-on">Prefer a plain form?</button></p></div>'
@@ -2146,6 +2575,8 @@ class Builder:
             '<p class="lt-status" role="status" aria-live="polite"></p></div>'
             '</div>'
             '<div class="lt-done" hidden tabindex="-1">'
+            # their stamp, kept from the envelope that just flew off
+            '<div class="lt-done-stamp" aria-hidden="true" hidden><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div></div>'
             '<h3 class="lt-done-t">Your letter is on its way.</h3><p class="lt-done-s"></p>'
             '<p class="lt-demo" hidden>Preview only: this letter wasn’t really sent, because the Web3Forms key in settings.txt isn’t set yet.</p>'
             '<p class="lt-done-btns"><a class="btn" href="/tours/">Browse our tours</a><button type="button" class="lt-again">Write another letter</button></p>'
@@ -2221,6 +2652,20 @@ class Builder:
             more = (item["note"], item["link"])
         return rows, more, tall
 
+    def menu_ask(self, link):
+        """The Tours sheet's way into the tour finder, so people who only point at "Tours" see it is there: its
+        first question, "We're ___", with the answers as pills, over the foot of the photo (phones: above the
+        lines). Pointing at an answer tries it in the sentence (site.js); clicking it opens the finder's sentence
+        with that answer filled in, asking the next question (?who=N#find, which shows the sentence even to someone
+        who has been through it before: the little script in tour_finder)."""
+        pills = "".join(
+            '<li><a class="mp-ask-a" href="{href}?who={k}#find" data-who="{k}" data-pt="{say}" data-pt-lead="Find your tour">{w}</a></li>'.format(
+                href=esc(link), k=k, w=esc(w), say=esc(("I’m " if k == 0 else "We’re ") + w)) for k, w in enumerate(self.TF_WHO))
+        return ('<div class="mp-ask"><p class="mp-ask-k">Not sure which? Start here</p>'
+                '<p class="mp-ask-q"><span><span class="mp-ask-me">We’re</span> <span class="mp-ask-b">who?</span></span></p>'
+                '<ul class="mp-ask-l" aria-label="Who’s coming?">{pills}</ul>'
+                '<p class="mp-ask-s">Four quick questions, then your best tours</p></div>').format(pills=pills)
+
     def nav(self, url="", layout=""):
         """The menu. Each menu word with lines under it in menu.txt opens a sheet under the header: numbered lines
         in the big serif on the left, a photo for the line you point at on the right (site.js). On phones the
@@ -2249,13 +2694,16 @@ class Builder:
                         src=esc(r["photo"]), cls=' class="on"' if k == 0 else "",
                         focus=' style="object-position:%s"' % esc(r["focus"]) if r.get("focus") else "")
                     if r.get("photo") else "<i></i>" for k, r in enumerate(rows))
+                # the sheet that lists the tour categories also asks the tour finder's first question
+                ask = self.menu_ask(it["link"]) if any(c.get("auto") in ("tour-categories", "categories") for c in it["children"]) else ""
                 items.append(
                     '<li class="has-sub" data-nav="{i}" style="--n:{i}"><a class="top" href="{link}">{label}</a>'
                     '<button class="sub-toggle" type="button" aria-label="Open the {label} menu" aria-expanded="false" aria-controls="mega-{i}"></button>'
-                    '<div class="mega-pg" id="mega-{i}"><div class="mp-clip"><div class="wrap mp-in">'
-                    '<ol class="mp-list">{lines}</ol><div class="mp-ph{tall}" aria-hidden="true">{photos}</div>'
+                    '<div class="mega-pg" id="mega-{i}"><div class="mp-clip"><div class="wrap mp-in{has_ask}">'
+                    '{ask}<ol class="mp-list">{lines}</ol><div class="mp-ph{tall}" aria-hidden="true">{photos}</div>'
                     '<div class="mp-foot">{cta}{more}{wa}</div></div></div></div></li>'.format(
                         i=i, link=esc(it["link"]), label=esc(it["label"]), lines=lines, photos=photos, tall=" tall" if tall else "",
+                        ask=ask, has_ask=" has-ask" if ask else "",
                         wa=wa, more='<a class="mp-all" href="%s">%s%s</a>' % (esc(more[1]), esc(more[0]), ICON["arrow"]) if more else "",
                         # menu.txt "button:" line: the blue sun pill, first in the foot (Tours: into the tour finder)
                         cta='<a class="btn gold blue mp-cta" href="%s">%s</a>' % (esc(it["button"][1]), esc(it["button"][0]))
@@ -2433,6 +2881,15 @@ class Builder:
         full_title = title if s.get("site_name", "") in title else "%s – %s" % (title, s.get("site_name"))
         og_img = (s.get("url") + image) if image and image.startswith("/") else (s.get("url") + "/img/logo.png")
         langs = [l.strip() for l in s.get("languages", "en").split(",") if l.strip()]
+        # the language list under the globe (site.js): each language in its own words, its English name beside it.
+        # Choosing one goes through GTranslate's own list (hidden), which stays as it was if site.js doesn't load.
+        lang_menu = ('<button type="button" class="lang-btn" aria-haspopup="true" aria-expanded="false" aria-controls="lang-menu" '
+                     'aria-label="Language" hidden></button><div class="lang-menu notranslate" id="lang-menu"><p class="lang-h">Read this site in</p>'
+                     '<ul>%s</ul><p class="lang-s">Other languages are translated by Google</p></div>') % "".join(
+            '<li><button type="button" class="lang-o" data-l="{c}" lang="{c}"><span class="lang-n">{own}</span>{en}</button></li>'.format(
+                c=esc(c), own=esc(LANG_NAMES.get(c, (c, c))[0]),
+                en='<span class="lang-e" lang="en">%s</span>' % esc(LANG_NAMES[c][1]) if c in LANG_NAMES and LANG_NAMES[c][0] != LANG_NAMES[c][1] else "")
+            for c in langs)
         gt = s.get("google_tag")
         own_chat = s.get("chat_box", "").strip().lower() in ("on", "yes", "true", "1")
         tawk = None if own_chat else s.get("tawk_chat")
@@ -2473,7 +2930,7 @@ class Builder:
 <header class="site-header"><div class="wrap">
 <a class="logo" href="/"><img class="logo-dark" src="/img/logo.svg" alt="{site}" width="170" height="64"><img class="logo-light" src="/img/logo-white.svg" alt="" width="170" height="64"></a>
 <nav id="nav" class="nav" aria-label="Main">{nav}</nav>
-<div class="hd-tools"><a class="hd-ic hd-wa" href="https://wa.me/{wa}" target="_blank" rel="noopener" aria-label="WhatsApp {phone}" title="WhatsApp {phone}">{waicon}</a><span class="hd-ic lang" title="Language">{globe}<span class="lang-code notranslate" aria-hidden="true">EN</span><span class="gtranslate_wrapper"></span></span></div>
+<div class="hd-tools"><a class="hd-ic hd-wa" href="https://wa.me/{wa}" target="_blank" rel="noopener" aria-label="WhatsApp {phone}" title="WhatsApp {phone}">{waicon}</a><span class="hd-ic lang" title="Language">{globe}<span class="lang-code notranslate" aria-hidden="true">EN</span>{lang_menu}<span class="gtranslate_wrapper"></span></span></div>
 <a class="btn gold header-cta" href="/contact-us/#plan">Plan my trip</a>
 <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav"><span class="bars"></span><span class="sr">Menu</span></button>
 <span class="nav-ink" aria-hidden="true"></span><span class="mega-bg" aria-hidden="true"></span>
@@ -2492,7 +2949,7 @@ class Builder:
 """.format(
             title=esc(full_title), desc=esc(description or s.get("description")), canon=esc(s.get("url", "") + quote(url, safe="/#")),
             noindex='<meta name="robots" content="noindex">\n' if noindex else "", site=esc(s.get("site_name")), ogimg=esc(og_img),
-            ver=self.site.ver, layout=layout, waicon=ICON["whatsapp"], globe=ICON["globe"],
+            ver=self.site.ver, layout=layout, waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
             # pages that open on a full-screen photo get the see-through header (site.css "the header over a photo")
             over=" over-photo" if body.lstrip().startswith('<section class="tour-hero') else "",
             wa=esc(s.get("whatsapp")), phone=esc(s.get("phone")),
@@ -2639,13 +3096,25 @@ class Builder:
             facts.append(fact % ("Good for", ", ".join(
                 '<a href="%s">%s</a>' % (u, esc(w[:1].upper() + w[1:] if i == 0 else w)) for i, (u, w) in enumerate(words))))
         facts.append(fact % ("Travel", "Private &amp; tailor-made"))
+        # the Tripadvisor score under the buttons, linking down to the guests' words (tour_guests). It is the
+        # company's score, so it stays out of the row of this tour's facts.
+        score, count = self.s.get("tripadvisor_rating", ""), self.s.get("tripadvisor_reviews", "")
+        rate = ""
+        if score and count and self.site.testimonials:
+            try:
+                n = max(0, min(5, int(round(float(score)))))
+            except ValueError:
+                n = 5
+            rate = ('<p class="th-rate"><a href="#guests"><span class="gw-stars" aria-hidden="true">%s%s</span>'
+                    '<span><b>%s</b> out of 5 from %s guest reviews</span></a></p>'
+                    % ('<i class="on">%s</i>' % self.STAR * n, '<i>%s</i>' % self.STAR * (5 - n), esc(score), esc(count)))
         return (
             '<section class="tour-hero">'
             '<div class="th-bg" aria-hidden="true"><img src="{img}" alt="" fetchpriority="high"><i class="th-dim"></i></div>'
             '<div class="wrap th-top"><a class="th-back" href="{bu}">{arrow}{bn}</a></div>'
             '<div class="wrap th-in">{tag}<h1 class="th-title">{title}</h1>{route}'
             '<p class="th-btns"><a class="btn gold" href="#enquire">Enquire about this tour{arrow}</a>'
-            '<a class="btn ghost" href="{wa}" target="_blank" rel="noopener">{waicon}Ask on WhatsApp</a></p></div>'
+            '<a class="btn ghost" href="{wa}" target="_blank" rel="noopener">{waicon}Ask on WhatsApp</a></p>{rate}</div>'
             '<div class="wrap"><div class="th-foot"><dl class="th-facts">{facts}</dl>'
             '<a class="th-down" href="{down}"><span>{dn}</span><i>{arrow}</i></a></div></div>'
             '</section>'
@@ -2653,7 +3122,7 @@ class Builder:
                  tag=('<p class="th-tag">%s</p>' % esc(t["tagline"])) if t.get("tagline") else "",
                  route=('<p class="th-route">%s%s</p>' % (ICON["pin"], '<i aria-hidden="true">→</i>'.join(
                      "<span>%s</span>" % esc(s) for s in stops))) if stops else "",
-                 wa=wa, waicon=ICON["whatsapp"], facts="".join(facts), down=down,
+                 wa=wa, waicon=ICON["whatsapp"], rate=rate, facts="".join(facts), down=down,
                  dn="Day by day" if down == "#itinerary" else "The tour")
 
     def build_tours(self):
@@ -2684,7 +3153,10 @@ class Builder:
                      + days
                      + ('<section class="band tour-rest"><div class="wrap tour-layout"><article class="prose">%s</article></div></section>' % rest
                         if rest.strip() else "")
-                     + '<section class="band mist" id="enquire"><div class="wrap"><p class="kicker">Plan this trip</p><h2>Enquire about the %s</h2>%s</div></section>' % (esc(t["title"]), self.form(t))
+                     + self.tour_guests(t)
+                     # the trip letter (as on Contact) with this tour written in; the hero's "Enquire about this tour"
+                     # opens it full screen (site.js). Without JavaScript the plain form under it shows instead.
+                     + '<section class="band mist" id="enquire"><div class="wrap"><p class="kicker">Plan this trip</p><h2>Enquire about the %s</h2>%s</div></section>' % (esc(t["title"]), self.letter(t))
                      + '<section class="band"><div class="wrap"><p class="kicker">You may also like</p><h2>More tours</h2><div class="grid cards3 tiles">%s</div></div></section>'
                      % "".join(self.card_tour(r) for r in related))
             self.page(t["url"], t["title"], html_, t.get("summary"), t.get("image"), "tour")
