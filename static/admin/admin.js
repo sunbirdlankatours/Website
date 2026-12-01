@@ -453,8 +453,8 @@
     tours: {
       dir: 'content/tours/', title: 'Tours', one: 'tour', body: 'tour', folder: 'tours',
       label: m => m.title, sub: m => [m.duration, m.tagline].filter(Boolean).join(' · '),
-      url: (m, slug) => m.url || '/' + slug + '/', canAdd: true,
-      intro: 'Multi-day tours and day tours. The file name becomes the web address.',
+      url: (m, slug) => m.url || '/' + slug + '/', canAdd: true, drafts: true,
+      intro: 'Multi-day tours and day tours. The file name becomes the web address. A green dot is live on the website; a red dot is not live yet: see it with the eye, and publish it from its page.',
       fields: [
         ['title', 'Tour name', 'text'],
         ['tagline', 'Tagline', 'text', 'One short line under the name.'],
@@ -470,7 +470,7 @@
         ['summary', 'Short summary', 'textarea', 'Shown on tour cards and in Google results. Two sentences is plenty.'],
         ['order', 'Position in lists', 'number', 'Lower numbers come first.'],
       ],
-      template: (title, slug) => `---\ntitle: "${title}"\ntagline: ""\ncategory: "bespoke"\nthemes:\n  - culture-heritage\n# weather: the months this tour is at its best, and the mixed ones (other months count as off-season)\nbest_months: "Dec-Apr"\nmixed_months: ""\nduration: "7 days"\nimage: ""\nsummary: ""\norder: 50\n---\n\nA few sentences that welcome guests to this tour.\n\n## Itinerary\n\n### Day 1 · Negombo · Arrival\n\n- Arrive at Bandaranaike International Airport (CMB)\n- Transfer to your hotel\n\n## Journey highlights\n\n- The first highlight\n\n## FAQ\n\n### Can the tour be customized?\n\nYes. Every tour is private and tailor-made.\n`,
+      template: (title, slug) => `---\ntitle: "${title}"\ntagline: ""\ncategory: "bespoke"\nthemes:\n  - culture-heritage\n# weather: the months this tour is at its best, and the mixed ones (other months count as off-season)\nbest_months: "Dec-Apr"\nmixed_months: ""\nduration: "7 days"\nimage: ""\nsummary: ""\norder: 50\n# a new tour stays off the website until you press Publish on its page\ndraft: true\n---\n\nA few sentences that welcome guests to this tour.\n\n## Itinerary\n\n### Day 1 · Negombo · Arrival\n\n- Arrive at Bandaranaike International Airport (CMB)\n- Transfer to your hotel\n\n## Journey highlights\n\n- The first highlight\n\n## FAQ\n\n### Can the tour be customized?\n\nYes. Every tour is private and tailor-made.\n`,
     },
     destinations: {
       dir: 'content/destinations/', title: 'Destinations', one: 'destination', body: 'place', folder: 'places',
@@ -500,8 +500,8 @@
     },
     pages: {
       dir: 'content/pages/', title: 'Pages', one: 'page', body: 'text', folder: 'site',
-      label: m => m.title, sub: m => m.url, url: m => m.url,
-      intro: 'Home, About us, Contact and the other pages. Lines like {{testimonials}} insert ready-made blocks: leave them as they are.',
+      label: m => m.title, sub: m => m.url, url: m => m.url, drafts: true,
+      intro: 'Home, About us, Contact and the other pages. A red dot is a page that is not live yet. Lines like {{testimonials}} insert ready-made blocks: leave them as they are.',
       fields: [], advanced: ['url', 'layout'],
     },
     posts: {
@@ -610,7 +610,13 @@
     up: 'M12 19V5M5 12l7-7 7 7', down: 'M12 5v14M5 12l7 7 7-7', x: 'M6 6l12 12M18 6L6 18',
     plus: 'M12 5v14M5 12h14', upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 2l-4-4',
     left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6', copy: 'M9 9h10v10H9zM5 15V5h10',
+    eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z',
   };
+  // live or not: a tour or page with "draft: true" is not on the website (build.py is_draft). On the live site only
+  // its hidden preview is there, at /preview/<its address>; on this computer the draft is at its own address.
+  const isDraft = m => /^(true|yes|1)$/i.test(String((m && m.draft) || '').trim());
+  const previewUrl = (url, draft) => S.be.siteUrl(draft && S.be.mode !== 'local' ? '/preview' + url : url);
   const icon = (name, cls) => {
     const ns = 'http://www.w3.org/2000/svg';
     const s = document.createElementNS(ns, 'svg');
@@ -1491,17 +1497,39 @@
     if (col.sortDate) docs.sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')));
     else docs.sort((a, b) => ((+a.m.order || 999) - (+b.m.order || 999)) || String(col.label(a.m) || a.slug).localeCompare(String(col.label(b.m) || b.slug)));
     let q = '';
+    let show = 'all';   // all, live or off (not live)
+    const live = d => !col.drafts || !isDraft(d.m);
     const list = h('div.doc-list');
-    const draw = () => list.replaceChildren(...docs.filter(d => !q || (String(col.label(d.m) || '') + ' ' + d.slug).toLowerCase().includes(q)).map(d => h('a.doc-row', { href: '#/c/' + key + '/' + encodeURIComponent(d.slug) },
-      h('div.dr-img', d.m.image && typeof d.m.image === 'string' ? imgEl(d.m.image) : null),
-      h('div.dr-text', h('b', col.label(d.m) || d.slug), h('small', col.sub(d.m) || d.f.path)),
-      d.m.order != null && d.m.order !== '' && !col.sortDate ? h('span.dr-order', '#' + d.m.order) : null,
-      h('span.dr-go', 'Edit'))));
+    // each row: a dot (green = live on the website, red = not live yet), the tour, and an eye that opens it as
+    // visitors see it (a draft: its hidden preview)
+    const draw = () => list.replaceChildren(...docs.filter(d => (!q || (String(col.label(d.m) || '') + ' ' + d.slug).toLowerCase().includes(q))
+      && (show === 'all' || (show === 'live') === live(d))).map(d => {
+      const url = col.url(d.m, d.slug);
+      const name = col.label(d.m) || d.slug;
+      return h('div.doc-row.dr-split' + (live(d) ? '' : '.is-off'),
+        h('a.dr-link', { href: '#/c/' + key + '/' + encodeURIComponent(d.slug) },
+          h('div.dr-img', d.m.image && typeof d.m.image === 'string' ? imgEl(d.m.image) : null),
+          h('div.dr-text', h('b', col.drafts ? h('i.dot.' + (live(d) ? 'live' : 'off'), { title: live(d) ? 'Live on the website' : 'Not live yet' }) : null, name),
+            h('small', col.sub(d.m) || d.f.path)),
+          d.m.order != null && d.m.order !== '' && !col.sortDate ? h('span.dr-order', '#' + d.m.order) : null,
+          h('span.dr-go', 'Edit')),
+        url ? h('a.dr-eye', { href: previewUrl(url, !live(d)), target: '_blank', rel: 'noopener',
+          title: live(d) ? 'See it on the website' : 'Preview: see it as visitors will', 'aria-label': 'Preview ' + name }, icon('eye')) : null);
+    }));
+    const filter = h('div.live-filter', { role: 'group', 'aria-label': 'Show' });
+    const drawFilter = () => {
+      const nLive = docs.filter(live).length;
+      filter.replaceChildren(...[['all', 'All', docs.length], ['live', 'Live', nLive], ['off', 'Not live', docs.length - nLive]].map(([k, label, n]) =>
+        h('button.lf' + (show === k ? '.on' : ''), { type: 'button', 'aria-pressed': show === k ? 'true' : 'false', onclick: () => { show = k; drawFilter(); draw(); } },
+          k === 'all' ? null : h('i.dot.' + k), label, h('b', String(n)))));
+    };
     const search = h('input.search', { type: 'search', placeholder: 'Search ' + col.title.toLowerCase() });
     search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); draw(); });
+    drawFilter();
     draw();
     main.replaceChildren(page(null, col.title, col.intro,
-      h('div.list-bar', search, col.canAdd ? h('button.btn.gold', { type: 'button', onclick: () => newDoc(key) }, icon('plus'), 'New ' + col.one) : null),
+      h('div.list-bar', h('div.lb-left', search, col.drafts && docs.some(d => !live(d)) ? filter : null),
+        col.canAdd ? h('button.btn.gold', { type: 'button', onclick: () => newDoc(key) }, icon('plus'), 'New ' + col.one) : null),
       list));
   }
 
@@ -1543,21 +1571,42 @@
       if (!await confirmBox('Discard your changes?', 'The ' + col.one + ' goes back to how it was when you last saved.', 'Discard changes', true)) return;
       ed.raw = false; build(ed.orig); draw(); refreshSaveBar();
     };
-    ed.save = async () => {
+    ed.save = async (why) => {
       const t = ed.current();
       const label = col.label(docMeta0(t)) || slug;
       saveBarText.textContent = 'Saving…';
+      let ok = false;
       try {
         const wasNew = ed.isNew;
-        await commit([{ path, text: t }], (wasNew ? 'Add ' : 'Update ') + col.one + ': ' + label, ed.sha ? { [path]: ed.sha } : null);
+        await commit([{ path, text: t }], (typeof why === 'string' ? why : (wasNew ? 'Add ' : 'Update ')) + col.one + ': ' + label, ed.sha ? { [path]: ed.sha } : null);
         ed.orig = t; ed.isNew = false; ed.sha = S.byPath.get(path).sha;
         // the form already matches what was saved; redraw only when the screen itself changes
         if (ed.raw || wasNew) { ed.raw = false; build(t); draw(); }
         else { const h1 = main.querySelector('.page-head h1'); if (h1) h1.textContent = label; }
-        toast('Saved “' + label + '”', { link: ['View page', S.be.siteUrl(col.url(docMeta0(t), slug) || '/'), true] });
+        const m0 = docMeta0(t);
+        toast('Saved “' + label + '”', { link: [col.drafts && isDraft(m0) ? 'Preview' : 'View page', previewUrl(col.url(m0, slug) || '/', col.drafts && isDraft(m0)), true] });
+        ok = true;
       } catch (e) { toast(e.message, { bad: true }); }
       saveBarText.textContent = 'You have unsaved changes';
       refreshSaveBar();
+      return ok;
+    };
+    // Publish: "draft: false", saved (with any other changes), and the tour or page goes live. Take it off: a draft again.
+    ed.setLive = async on => {
+      if (ed.raw) { build(ed.rawText); ed.raw = false; }
+      const label = col.label(docMeta0(ed.current())) || slug;
+      const local = S.be.mode === 'local';
+      const ok = on
+        ? await confirmBox('Publish “' + label + '”?', local
+          ? 'It stops being a draft in the file on this computer. It goes on the live website once the files are uploaded to GitHub.'
+          : 'It goes live on the website about a minute after you press Publish: in the lists, the tour search and on Google. Make sure the team has written and checked every day of it.', 'Publish')
+        : await confirmBox('Take “' + label + '” off the website?', 'It becomes a draft again: visitors can’t open it any more, and it leaves the lists and the tour search. You can still edit it, preview it and publish it again.', 'Take it off', true);
+      if (!ok) { draw(); return; }
+      fmSet(ed.doc, 'draft', on ? 'false' : 'true');
+      if (await ed.save(on ? 'Publish ' : 'Take off the website: ')) {
+        draw();
+        if (on && !local) toast('“' + label + '” goes live in about a minute.');
+      }
     };
     ed.remove = async () => {
       const label = col.label(docMeta0(ed.current())) || slug;
@@ -1580,12 +1629,23 @@
           draw();
         },
       }, ed.raw ? 'Back to the form' : 'Edit as text');
+      // live or not (tours and pages): a green or red dot, Preview (as visitors see it) and Publish / Take it off
+      const draft = col.drafts && isDraft(m);
+      const state = col.drafts ? h('p.live-state.' + (draft ? 'off' : 'live'), h('i.dot.' + (draft ? 'off' : 'live')),
+        draft ? (ed.isNew ? 'Not live: a new ' + col.one + ' stays off the website until you publish it'
+          : 'Not live yet: visitors can’t see it. Preview shows it as they will.')
+          : 'Live on the website') : null;
       const head = h('header.page-head',
         h('div', h('p.kicker', h('a', { href: '#/c/' + key }, col.title), ' / ', ed.isNew ? 'New' : basename(path)),
-          h('h1', col.label(m) || slug), col.sub(m) ? h('p.lead', col.sub(m)) : null),
+          h('h1', col.label(m) || slug), col.sub(m) ? h('p.lead', col.sub(m)) : null, state),
         h('div.head-actions',
-          url && !ed.isNew ? h('a.btn.sm.ghost', { href: S.be.siteUrl(url), target: '_blank', rel: 'noopener' }, 'View on site', icon('ext')) : null,
+          url && !ed.isNew ? (col.drafts
+            ? h('a.btn.sm.ghost', { href: previewUrl(url, isDraft(docMeta0(ed.orig))), target: '_blank', rel: 'noopener',
+              title: 'Opens the last saved version, as visitors see it' }, icon('eye'), 'Preview')
+            : h('a.btn.sm.ghost', { href: S.be.siteUrl(url), target: '_blank', rel: 'noopener' }, 'View on site', icon('ext'))) : null,
+          col.drafts && draft ? h('button.btn.sm.gold', { type: 'button', onclick: () => ed.setLive(true) }, icon('globe'), 'Publish') : null,
           rawBtn,
+          col.drafts && !draft && !ed.isNew ? h('button.btn.sm.danger-text', { type: 'button', onclick: () => ed.setLive(false) }, 'Take off the website') : null,
           (col.canAdd && !ed.isNew) ? h('button.btn.sm.danger-text', { type: 'button', onclick: ed.remove }, 'Delete') : null));
       let content;
       if (ed.raw) {
@@ -1644,7 +1704,7 @@
       const e = fmEntry(doc, key);
       fields.push(field(label, help || (e && e.help) || '', control(key, type, opts), wideType(type)));
     }
-    doc.entries.filter(e => e.key && !shown.has(e.key)).forEach(e => {
+    doc.entries.filter(e => e.key && !shown.has(e.key) && !(col.drafts && e.key === 'draft')).forEach(e => {
       const type = inferType(e.key, e.isList ? e.items : e.value);
       const f = field(humanize(e.key), e.help, control(e.key, type), wideType(type));
       ((col.advanced || []).includes(e.key) ? advanced : fields).push(f);

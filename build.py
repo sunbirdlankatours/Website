@@ -257,6 +257,12 @@ def is_draft(t):
     return str(t.get("draft", "")).strip().lower() in ("true", "yes", "1")
 
 
+# the live build (GitHub Actions), and the label on a draft: on this computer a draft is simply there, with the label;
+# on the live site only its hidden preview is, and the label says so
+LIVE = bool(os.environ.get("GITHUB_ACTIONS"))
+DRAFT_PILL = '<p class="th-draft">%s</p>' % ("Preview · not on the website yet" if LIVE else "Draft · only on this computer")
+
+
 def tour_days(t):
     """A tour's length in days, from its duration ("10 days", "1 day"); 0 when it has none."""
     m = re.search(r"\d+", str(t.get("duration", "")))
@@ -474,23 +480,30 @@ class Site:
         self.s = read_settings(os.path.join(CONTENT, "settings.txt"))
         self.menu = read_menu(os.path.join(CONTENT, "menu.txt"))
         self.tours = self.load_dir("tours")
-        # draft tours ("draft: true") are built on this computer, with a Draft label, so the team can read them; the
-        # live build (GitHub Actions) leaves them out, so a draft can't go live by mistake, even if it's committed
-        if os.environ.get("GITHUB_ACTIONS"):
+        # draft tours ("draft: true") are built on this computer, with a Draft label, so the team can read them. The
+        # live build (GitHub Actions) keeps them out of the site: each is only a hidden preview at /preview/<its
+        # address> (not linked from anywhere, not in the sitemap, not for Google), which the admin panel's Preview
+        # button opens. "Publish" in the admin panel sets "draft: false" and the tour joins the site.
+        self.draft_tours, self.draft_pages = [], []
+        if LIVE:
+            self.draft_tours = [t for t in self.tours if is_draft(t)]
             self.tours = [t for t in self.tours if not is_draft(t)]
         self.places = self.load_dir("destinations")
         self.posts = sorted(self.load_dir("posts"), key=lambda p: p["date"], reverse=True)
         self.pages = self.load_dir("pages")
-        # a page marked "draft: true" (like Kurutu gee while it's being made) is built on this computer only
-        if os.environ.get("GITHUB_ACTIONS"):
+        # a page marked "draft: true" (like Kurutu gee while it's being made): the same, a hidden preview when live
+        if LIVE:
+            self.draft_pages = [p for p in self.pages if is_draft(p)]
             self.pages = [p for p in self.pages if not is_draft(p)]
+            for p in self.draft_pages:
+                p["url"] = "/preview" + p["url"]
         # Kurutu gee: the lines our guests scratched into the wall (content/kurutu-gee.txt). While it has none, a
         # copy of the site on this computer shows the made-up sample lines in sketches/kurutu-gee/ instead, so the
         # wall can be designed; they are never on the live site.
         self.kurutu = read_rows(os.path.join(CONTENT, "kurutu-gee.txt"))
         self.kurutu_sample = False
         sample = os.path.join(ROOT, "sketches", "kurutu-gee", "sample-lines.txt")
-        if not self.kurutu and not os.environ.get("GITHUB_ACTIONS") and os.path.exists(sample):
+        if not self.kurutu and not LIVE and os.path.exists(sample):
             self.kurutu, self.kurutu_sample = read_rows(sample), True
         self.testimonials = read_rows(os.path.join(CONTENT, "testimonials.txt"))
         self.partners = read_rows(os.path.join(CONTENT, "partners.txt"))
@@ -500,6 +513,8 @@ class Site:
                           if "->" in l and not l.lstrip().startswith("#")]
         for t in self.tours:
             t.setdefault("url", "/%s/" % t["slug"])
+        for t in self.draft_tours:
+            t["url"] = "/preview" + t.get("url", "/%s/" % t["slug"])
         self.tours.sort(key=lambda t: (t.get("order", 99), t["title"]))
         # tour categories (content/categories); a tour joins one by listing its file name under "themes:"
         self.cats = sorted(self.load_dir("categories"), key=lambda c: (c.get("order", 99), c.get("name", "")))
@@ -556,7 +571,7 @@ class Site:
                     print("Warning: best-time-to-visit.md names a district the map doesn't have: %s" % dist)
                 for dist in sorted(names - set(district_region)):
                     print("Warning: district %s isn't in any weather region (best-time-to-visit.md)" % dist)
-        for t in self.tours:
+        for t in self.tours + self.draft_tours:
             if t.get("best_months"):
                 t["season"] = season_code(t.get("best_months"), t.get("mixed_months"), t["slug"])
         self.places.sort(key=lambda p: (p.get("order", 99), p.get("name", "")))
@@ -2519,7 +2534,7 @@ class Builder:
         dated = [when(r["went"])[0] for r in rows if when(r["went"])[0]]
         count = ("<strong>%d</strong> line%s from our guests%s" % (len(rows), "" if len(rows) == 1 else "s",
                                                                     " since %d" % min(dated) if dated else "")) if rows else ""
-        pills = ('<p class="th-draft">Draft · only on this computer</p>' if is_draft(p) else "") + \
+        pills = (DRAFT_PILL if is_draft(p) else "") + \
                 ('<p class="th-draft kg-sample">Made-up sample lines · only on this computer</p>' if self.site.kurutu_sample else "")
         trips = sorted((t for t in self.site.tours if not is_draft(t)), key=lambda t: t["title"])
         asks = p.get("write_asks") or ["What will you miss?", "What surprised you?", "Sri Lanka in one line"]
@@ -3176,7 +3191,7 @@ class Builder:
     # ---------------------------------------------------------- page types
     def build_pages(self):
         self.site.pages_by_url = {p["url"]: p for p in self.site.pages}
-        for p in self.site.pages:
+        for p in self.site.pages + self.site.draft_pages:
             self.current = p
             body, sections = markdown(p["body"], self.shortcode)
             if p.get("layout") != "wall":   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
@@ -3193,7 +3208,7 @@ class Builder:
                 else:
                     body = self.hero(p["title"], p.get("tagline"), p.get("image"), crumbs=[(p["title"], None)]) + body
             self.page(p["url"], p["title"], body, p.get("description"), p.get("image"), p.get("layout", "page"),
-                      noindex=bool(p.get("noindex")))
+                      noindex=bool(p.get("noindex")) or is_draft(p))
 
     def day_by_day(self, html_):
         """A tour's "## Itinerary" as its own band: one fold-out row per day, and on wide screens a photo
@@ -3317,7 +3332,7 @@ class Builder:
             '<a class="th-down" href="{down}"><span>{dn}</span><i>{arrow}</i></a></div></div>'
             '</section>'
         ).format(img=esc(img), bu=back[0], bn=esc(back[1]), arrow=ICON["arrow"], title=esc(t["title"]),
-                 draft='<p class="th-draft">Draft · only on this computer</p>' if is_draft(t) else "",
+                 draft=DRAFT_PILL if is_draft(t) else "",
                  tag=('<p class="th-tag">%s</p>' % esc(t["tagline"])) if t.get("tagline") else "",
                  route=('<p class="th-route">%s%s</p>' % (ICON["pin"], '<i aria-hidden="true">→</i>'.join(
                      "<span>%s</span>" % esc(s) for s in stops))) if stops else "",
@@ -3337,7 +3352,7 @@ class Builder:
     def build_tours(self):
         if self.site.map:
             self.write_lines_map()
-        for t in self.site.tours:
+        for t in self.site.tours + self.site.draft_tours:   # (a draft on the live site: its hidden preview)
             self.current = t
             body, _ = markdown(t["body"])
             body = self.faq_details(body)
@@ -3373,7 +3388,7 @@ class Builder:
                      + '<section class="band mist" id="enquire"><div class="wrap"><p class="kicker">Plan this trip</p><h2>Enquire about the %s</h2>%s</div></section>' % (esc(t["title"]), self.letter(t))
                      + '<section class="band"><div class="wrap"><p class="kicker">You may also like</p><h2>More tours</h2><div class="grid cards3 tiles">%s</div></div></section>'
                      % "".join(self.card_tour(r) for r in related))
-            self.page(t["url"], t["title"], html_, t.get("summary"), t.get("image"), "tour")
+            self.page(t["url"], t["title"], html_, t.get("summary"), t.get("image"), "tour", noindex=is_draft(t))
 
     def build_categories(self):
         """One page per tour category at /tours/<file name>/: intro text, its tours, then the other categories."""
@@ -3580,7 +3595,7 @@ class Builder:
                 f.write("  <url><loc>%s%s</loc></url>\n" % (esc(site_url), esc(quote(u, safe="/"))))
             f.write("</urlset>\n")
         with open(os.path.join(OUT, "robots.txt"), "w", encoding="utf-8") as f:
-            f.write("User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: %s/sitemap.xml\n" % site_url)
+            f.write("User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /preview/\n\nSitemap: %s/sitemap.xml\n" % site_url)
         with open(os.path.join(OUT, "CNAME"), "w", encoding="utf-8") as f:
             f.write(re.sub(r"^https?://", "", site_url).strip("/") + "\n")
         open(os.path.join(OUT, ".nojekyll"), "w").close()
