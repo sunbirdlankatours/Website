@@ -173,8 +173,9 @@ wrangler (`npx wrangler deploy` in `worker`); the Cloudflare dashboard's Edit co
 ## Client trips (itinerary links)
 
 Admin panel → **Client trips**: drop a client's itinerary PDF, type their name, and get a link like
-`sunbirdtours.lk/itinerary/k7m2x9pqrs` to send on WhatsApp. The client opens a small page with their name,
-the PDF, **Share with your group** (the phone's own share menu) and **Ask us on WhatsApp**. The code is
+`sunbirdtours.lk/itinerary/k7m2x9pqrs` to send on WhatsApp. The client sees the Sunbird logo for a moment,
+then the PDF itself, page after page, with only a small round save button. PDF.js (`static/js/pdfjs-*`, by
+Mozilla) draws the pages, so it shows the same on Android and in WhatsApp's own browser too. The code is
 `worker/src/trips.js`; the admin side is in `static/admin/admin.js`.
 
 - **The PDFs are not in this repository** (it is public). They are kept in Cloudflare Workers KV (the

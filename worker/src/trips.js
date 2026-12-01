@@ -1,8 +1,9 @@
 /* Client trips: the itinerary PDFs the team sends to a client as a link, to share on WhatsApp.
 
    The team uploads a PDF in the admin panel (Client trips) and gets a link like
-   sunbirdtours.lk/itinerary/k7m2x9pqrs. The client opens it on their phone: a small page with their name,
-   the PDF, a button to share it with everyone travelling with them, and one to ask us on WhatsApp.
+   sunbirdtours.lk/itinerary/k7m2x9pqrs. The client opens it on their phone and sees the Sunbird logo for a
+   moment, then the PDF itself, page after page (drawn by PDF.js, so Android shows it too), with only a small
+   round "save" button. WhatsApp's link preview shows their name and the Sigiriya photo.
 
    The PDFs are kept in Workers KV (the TRIPS binding in wrangler.toml: free, no card needed), never in the
    website's files, because those are public on GitHub. The list of links is in the D1 table "trips".
@@ -211,7 +212,7 @@ export async function visit(request, env, ctx, ready) {
     if (m === "GET" && !url.searchParams.has("team") && !ROBOT.test(request.headers.get("User-Agent") || "")) {
       ctx.waitUntil(env.DB.prepare("UPDATE trips SET opens = opens + 1, last_open = ? WHERE id = ?").bind(iso(), row.id).run().catch(e => console.error(e)));
     }
-    return page(env, nonce, m, tripPage(env, row, url, nonce), 200);
+    return viewer(env, row, nonce, m);
   } catch (e) {
     console.error(e);
     return page(env, nonce || "x", m, gone(env, "error"), 500);
@@ -245,23 +246,13 @@ async function servePdf(request, env, url, row) {
 
 // ------------------------------------------------------------------ the pages
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const mb = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
-const day = t => {
-  try { return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Colombo" }); } catch (e) { return ""; }
-};
 const waLink = (num, text) => "https://wa.me/" + num + "?text=" + encodeURIComponent(text);
 
-// a page's parts: {title, desc, url, body, script}
-function page(env, nonce, method, p, status) {
-  const site = siteUrl(env);
-  const img = site + "/img/site/hero-sigiriya-view-wide.jpg";
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${esc(p.title)}</title>
-<meta name="robots" content="noindex, nofollow">
+const PDFJS = "/js/pdfjs-6.5.438/"; // PDF.js (Mozilla), kept with the website's files: static/js/pdfjs-*/README.txt
+
+const ogTags = (env, p) => {
+  const img = siteUrl(env) + "/img/site/hero-sigiriya-view-wide.jpg";
+  return `<meta name="robots" content="noindex, nofollow">
 <meta name="description" content="${esc(p.desc)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sunbird Lanka Tours">
@@ -270,14 +261,40 @@ function page(env, nonce, method, p, status) {
 ${p.url ? `<meta property="og:url" content="${esc(p.url)}">\n` : ""}<meta property="og:image" content="${esc(img)}">
 <meta property="og:image:width" content="2009">
 <meta property="og:image:height" content="1046">
-<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:card" content="summary_large_image">`;
+};
+
+function send(method, html, status, csp) {
+  return new Response(method === "HEAD" ? null : html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+      "Referrer-Policy": "same-origin",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": ["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", ...csp].join("; "),
+    },
+  });
+}
+
+// the "switched off" and "not found" pages: {title, desc, url, body, script}
+function page(env, nonce, method, p, status) {
+  const site = siteUrl(env);
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(p.title)}</title>
+${ogTags(env, p)}
 <meta name="theme-color" content="#113d48">
 <link rel="icon" href="${site}/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="${site}/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700;800&family=Instrument+Serif:ital@0;1&display=swap">
-<style nonce="${nonce}">${CSS.replace(/__PHOTO__/g, site + "/img/site/hero-sigiriya-view-phone.jpg").replace(/__WIDE__/g, img)}</style>
+<style nonce="${nonce}">${CSS.replace(/__PHOTO__/g, site + "/img/site/hero-sigiriya-view-phone.jpg").replace(/__WIDE__/g, site + "/img/site/hero-sigiriya-view-wide.jpg")}</style>
 </head>
 <body>
 ${p.body}
@@ -289,75 +306,155 @@ ${p.body}
 ${p.script ? `<script nonce="${nonce}">${p.script}</script>` : ""}
 </body>
 </html>`;
-  return new Response(method === "HEAD" ? null : html, {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Robots-Tag": "noindex, nofollow, noarchive",
-      "Referrer-Policy": "same-origin",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": [
-        "default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-        `img-src ${site} data:`, `style-src 'nonce-${nonce}' https://fonts.googleapis.com`, "font-src https://fonts.gstatic.com",
-        `script-src 'nonce-${nonce}'`, "frame-src 'self'", "connect-src 'self'",
-      ].join("; "),
-    },
-  });
+  return send(method, html, status, [
+    `img-src ${site} data:`, `style-src 'nonce-${nonce}' https://fonts.googleapis.com`, "font-src https://fonts.gstatic.com",
+    `script-src 'nonce-${nonce}'`,
+  ]);
 }
 
-function tripPage(env, row, url, nonce) {
+// The client's link: the logo for a moment while the PDF loads, then the PDF itself, page after page,
+// with nothing else but a small round "save" button. PDF.js draws the pages in the page, so it looks the
+// same on every phone (Android browsers, and WhatsApp's own, can't show a PDF by themselves).
+function viewer(env, row, nonce, method) {
   const site = siteUrl(env);
+  const lib = site + PDFJS;
   const link = linkBase(env) + row.slug;
-  const heading = row.title || "Your Sri Lanka itinerary";
   const pdf = PATH + "/" + row.slug + "/itinerary.pdf?v=" + row.version;
-  const ask = waLink(whatsapp(env), `Hello Sunbird, I have a question about my itinerary${row.client ? " (" + row.client + ")" : ""}: ${link}`);
-  const title = row.client ? "Sri Lanka itinerary for " + row.client : heading + " · Sunbird Lanka Tours";
-  const desc = (row.title ? row.title + ". " : "") + "Your day-by-day plan from Sunbird Lanka Tours. Open it, save it, or share it with everyone travelling with you.";
-  const shareText = "Our Sri Lanka itinerary from Sunbird Lanka Tours" + (row.title ? ": " + row.title : "");
-  const body = `
-<header class="hero">
-  <a class="logo" href="${site}/"><img src="${site}/img/logo-white.svg" alt="Sunbird Lanka Tours" width="150" height="56"></a>
-  <div class="hello">
-    <p class="kicker">${row.client ? "Prepared for " + esc(row.client) : "Sunbird Lanka Tours"}</p>
-    <h1>${esc(heading)}</h1>
-  </div>
-</header>
-<main class="sheet">
-  <a class="open" href="${esc(pdf)}" target="_blank" rel="noopener">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg>
-    <span><b>Open the itinerary</b><small>PDF · ${mb(row.size)}</small></span>
-  </a>
-  <p class="upd">Updated ${esc(day(row.updated || row.created))} · <a href="${esc(pdf)}&amp;download=1">Save the PDF</a></p>
-  <div class="two">
-    <button type="button" class="btn" id="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>Share with your group</button>
-    <button type="button" class="btn" id="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h10v10H9zM5 15V5h10"/></svg><span>Copy the link</span></button>
-  </div>
-  <a class="ask" href="${esc(ask)}" target="_blank" rel="noopener">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/></svg>
-    <span><b>Questions about your trip?</b><small>Ask us on WhatsApp</small></span>
-  </a>
-</main>
-<section class="viewer" id="viewer" hidden></section>`;
-  const script = `(function(){
-var link=${JSON.stringify(link)},text=${JSON.stringify(shareText)},pdf=${JSON.stringify(pdf)};
-var share=document.getElementById('share'),copy=document.getElementById('copy');
-share.addEventListener('click',function(){
-  if(navigator.share){navigator.share({title:document.title,text:text,url:link}).catch(function(){});return;}
-  window.open('https://wa.me/?text='+encodeURIComponent(text+'\\n'+link),'_blank','noopener');
-});
-copy.addEventListener('click',function(){
-  var done=function(){var s=copy.querySelector('span');s.textContent='Link copied';setTimeout(function(){s.textContent='Copy the link';},2200);};
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(link).then(done,function(){prompt('Copy this link:',link);});}
-  else prompt('Copy this link:',link);
-});
-if(window.matchMedia&&matchMedia('(min-width: 900px) and (pointer: fine)').matches){
-  var v=document.getElementById('viewer'),f=document.createElement('iframe');
-  f.src=pdf+'#view=FitH';f.title='The itinerary';v.appendChild(f);v.hidden=false;
+  const title = row.client ? "Sri Lanka itinerary for " + row.client : (row.title || "Your Sri Lanka itinerary") + " · Sunbird Lanka Tours";
+  const desc = (row.title ? row.title + ". " : "") + "Your day-by-day plan from Sunbird Lanka Tours.";
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(title)}</title>
+${ogTags(env, { title, desc, url: link })}
+<meta name="theme-color" content="#f7f5f0">
+<link rel="icon" href="${site}/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="${site}/apple-touch-icon.png">
+<link rel="modulepreload" href="${lib}pdf.min.mjs">
+<style nonce="${nonce}">${VIEWER_CSS}</style>
+</head>
+<body>
+<div class="splash" id="splash">
+  <img src="${site}/img/logo.svg" alt="Sunbird Lanka Tours" width="220" height="83">
+  <div class="bar" id="bar"><i></i></div>
+  <a class="plain" id="plain" href="${esc(pdf)}" hidden>Open the itinerary (PDF)</a>
+  <noscript><a class="plain" href="${esc(pdf)}">Open the itinerary (PDF)</a></noscript>
+</div>
+<main class="pages" id="pages" aria-label="${esc(row.title || "The itinerary")}"></main>
+<a class="save" id="save" href="${esc(pdf)}&amp;download=1" aria-label="Save the PDF" title="Save the PDF" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
+</a>
+<script nonce="${nonce}" nomodule>document.getElementById("bar").hidden=true;document.getElementById("plain").hidden=false;</script>
+<script nonce="${nonce}">setTimeout(function () { // still not showing after 15 s (a very old phone?): offer the PDF itself
+  if (!document.body.classList.contains("ready")) document.getElementById("plain").hidden = false;
+}, 15000);</script>
+<script nonce="${nonce}" type="module">
+(async () => {
+const LIB = ${JSON.stringify(lib)}, PDF = ${JSON.stringify(pdf)};
+const $ = id => document.getElementById(id);
+const splash = $("splash"), bar = $("bar"), pages = $("pages"), save = $("save");
+const shownAt = performance.now();
+const fail = e => { if (e) console.error(e); bar.hidden = true; $("plain").hidden = false; };
+try {
+  const pdfjs = await import(LIB + "pdf.min.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = LIB + "pdf.worker.min.mjs";
+  const task = pdfjs.getDocument({
+    url: PDF, disableRange: true, enableXfa: false,
+    standardFontDataUrl: LIB + "standard_fonts/", wasmUrl: LIB + "wasm/", iccUrl: LIB + "iccs/",
+  });
+  task.onProgress = p => { if (p.total) bar.firstChild.style.width = Math.min(100, 100 * p.loaded / p.total) + "%"; };
+  const doc = await task.promise;
+  bar.firstChild.style.width = "100%";
+
+  // a white sheet of the right shape for every page first, so the scroll bar is right from the start
+  const sheets = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const box = document.createElement("div");
+    box.className = "page";
+    box.style.aspectRatio = vp.width + " / " + vp.height;
+    pages.appendChild(box);
+    sheets.push({ box, page, vp });
+  }
+  // each page is drawn once, a little sharper than the screen (room to zoom in), then kept as a picture,
+  // which phones hold far more easily than many big drawing canvases
+  const draw = async s => {
+    if (s.drawn) return;
+    s.drawn = true;
+    const css = s.box.clientWidth || pages.clientWidth || 800;
+    const px = Math.min(2400, Math.round(css * Math.min(3, window.devicePixelRatio || 1) * 1.3));
+    const vp = s.page.getViewport({ scale: px / s.vp.width });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    await s.page.render({ canvas, viewport: vp }).promise;
+    const blob = await new Promise(ok => canvas.toBlob(ok, "image/jpeg", 0.92));
+    const img = new Image();
+    img.alt = "Page " + (sheets.indexOf(s) + 1);
+    img.src = blob ? URL.createObjectURL(blob) : canvas.toDataURL("image/jpeg", 0.92);
+    await img.decode().catch(() => {});
+    s.box.appendChild(img);
+    canvas.width = canvas.height = 0;
+    s.page.cleanup();
+  };
+  await draw(sheets[0]);
+  // the logo stays at least a moment, then makes way for the itinerary
+  setTimeout(() => {
+    document.body.classList.add("ready");
+    save.hidden = false;
+    setTimeout(() => splash.remove(), 700);
+  }, Math.max(0, 900 - (performance.now() - shownAt)));
+
+  let queue = Promise.resolve(); // one page at a time, nearest first
+  const io = new IntersectionObserver(seen => seen.forEach(e => {
+    if (!e.isIntersecting) return;
+    io.unobserve(e.target);
+    const s = sheets.find(x => x.box === e.target);
+    queue = queue.then(() => draw(s)).catch(err => console.error(err));
+  }), { rootMargin: "200% 0px" });
+  sheets.slice(1).forEach(s => io.observe(s.box));
+} catch (e) { fail(e); }
+})();
+</script>
+</body>
+</html>`;
+  return send(method, html, 200, [
+    `img-src ${site} data: blob:`, `style-src 'nonce-${nonce}'`, `font-src ${lib} data: blob:`,
+    `script-src 'nonce-${nonce}' ${lib} 'wasm-unsafe-eval'`, `worker-src ${lib} blob:`, `connect-src 'self' ${lib}`,
+  ]);
 }
-})();`;
-  return { title, desc, url: link, body, script };
+
+const VIEWER_CSS = `
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;background:#e9e6de;font:500 16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#113d48}
+.splash{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;
+  background:#f7f5f0;transition:opacity .6s ease}
+.splash img{width:min(220px,58vw);height:auto;animation:rise .8s ease both}
+.ready .splash{opacity:0;pointer-events:none}
+.bar{width:min(150px,40vw);height:3px;border-radius:3px;background:rgba(17,61,72,.1);overflow:hidden;animation:rise .8s .25s ease both}
+.bar i{display:block;width:0;height:100%;border-radius:3px;background:#f2c75c;transition:width .25s ease}
+.plain{color:#1d75bb;font-weight:600}
+.pages{max-width:920px;margin:0 auto;padding:6px 0 90px;opacity:0;transition:opacity .6s ease}
+.ready .pages{opacity:1}
+.page{width:100%;margin:0 0 6px;background:#fff}
+.page img{display:block;width:100%;height:100%}
+.save{position:fixed;z-index:3;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));
+  width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.94);color:#113d48;
+  box-shadow:0 4px 18px rgba(17,61,72,.22);animation:rise .5s ease both}
+.save:active{transform:scale(.94)}
+.save svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (min-width:700px){
+  .pages{padding:28px 28px 100px}
+  .page{margin-bottom:22px;box-shadow:0 2px 16px rgba(17,61,72,.12)}
 }
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+`;
 
 function gone(env, why, row) {
   const site = siteUrl(env);
@@ -405,22 +502,13 @@ svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:
 h1{margin:0;font:400 clamp(2.4rem,9vw,4.2rem)/1.02 "Instrument Serif",Georgia,serif;letter-spacing:-.01em;text-wrap:balance;max-width:14ch}
 .sheet{position:relative;max-width:560px;margin:-64px auto 0;padding:22px;background:#fff;border-radius:18px 18px 0 0;
   box-shadow:0 -10px 40px rgba(9,36,43,.12)}
-.open,.ask{display:flex;align-items:center;gap:14px;padding:18px 20px;border-radius:14px;text-decoration:none}
-.open{background:#f2c75c;color:#0c2c34;box-shadow:0 6px 18px rgba(224,176,60,.35)}
-.open:active,.ask:active,.btn:active{transform:translateY(1px)}
-.open svg{width:30px;height:30px}
-.open b,.ask b{display:block;font:800 1.08rem/1.25 Manrope,system-ui,sans-serif}
-.open small,.ask small{display:block;font:500 .86rem/1.3 Inter,system-ui,sans-serif;opacity:.8}
 .upd{margin:12px 2px 20px;font-size:.88rem;color:#6f7a7c;text-align:center}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
-.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:10px 12px;border:1px solid #e4dfd4;border-radius:12px;background:#fff;
-  color:#113d48;font:700 .92rem/1.2 Manrope,system-ui,sans-serif;cursor:pointer;text-align:left}
-.btn:hover{border-color:#cfc8b8}
-.ask{background:#113d48;color:#fff}
+.ask{display:flex;align-items:center;gap:14px;padding:18px 20px;border-radius:14px;text-decoration:none;background:#113d48;color:#fff}
+.ask:active{transform:translateY(1px)}
+.ask b{display:block;font:800 1.08rem/1.25 Manrope,system-ui,sans-serif}
+.ask small{display:block;font:500 .86rem/1.3 Inter,system-ui,sans-serif;opacity:.8}
 .ask svg{color:#f2c75c;width:26px;height:26px}
 .say{margin:4px 2px 20px;font-size:1.02rem}
-.viewer{max-width:1040px;margin:28px auto 0;padding:0 22px}
-.viewer iframe{display:block;width:100%;height:88vh;border:1px solid #e4dfd4;border-radius:12px;background:#fff}
 .foot{max-width:560px;margin:0 auto;padding:30px 22px 40px;text-align:center;font-size:.84rem;color:#6f7a7c}
 .foot img{display:inline-block;width:110px;height:auto;margin-bottom:8px}
 .foot p{margin:0}
@@ -432,5 +520,5 @@ h1{margin:0;font:400 clamp(2.4rem,9vw,4.2rem)/1.02 "Instrument Serif",Georgia,se
   .sheet{margin-top:-80px;padding:28px;border-radius:18px;box-shadow:0 18px 50px rgba(9,36,43,.16)}
   .hello{max-width:560px;margin:0 auto;width:100%}
 }
-@media (prefers-reduced-motion:no-preference){.open,.ask,.btn{transition:transform .15s,border-color .15s}}
+@media (prefers-reduced-motion:no-preference){.ask{transition:transform .15s}}
 `;
