@@ -170,6 +170,31 @@ the whole downloaded file's contents to the Worker as a secret called `FCM_SERVI
 way as `SETUP_CODE`. Never put that file in this folder or on GitHub. The doorbell needs a deploy with
 wrangler (`npx wrangler deploy` in `worker`); the Cloudflare dashboard's Edit code can't add it.
 
+## Client trips (itinerary links)
+
+Admin panel → **Client trips**: drop a client's itinerary PDF, type their name, and get a link like
+`sunbirdtours.lk/itinerary/k7m2x9pqrs` to send on WhatsApp. The client opens a small page with their name,
+the PDF, **Share with your group** (the phone's own share menu) and **Ask us on WhatsApp**. The code is
+`worker/src/trips.js`; the admin side is in `static/admin/admin.js`.
+
+- **The PDFs are not in this repository** (it is public). They are kept in Cloudflare Workers KV (the
+  space `sunbird-trips`: free, no card needed), and the list of links in the inquiry box's database.
+- **Changed the plan?** Open the link → **The PDF** → drop the new one. The link stays the same.
+- **Opened 3 times** counts the client's visits; WhatsApp's link preview and the team's own
+  **See their page** visits aren't counted.
+- **Switch off** shows "This itinerary has been put away" with a WhatsApp button. **Delete** removes the PDF for good.
+- The links are long and random, so nobody can guess one, and Google is told not to list them.
+- Up to 25 MB a PDF, and 1 GB for all of them (the page shows how much is used). Delete the links of trips
+  that are over when it fills up. A PDF saved in Word with **Minimum size** opens fastest on a phone.
+
+Setting it up (once):
+
+1. In `worker`: `npx wrangler kv namespace create sunbird-trips`, and put the id it prints under
+   `[[kv_namespaces]]` (binding `TRIPS`) in `wrangler.toml`.
+2. `npx wrangler deploy` in `worker`. `wrangler.toml` already has the route that sends
+   `sunbirdtours.lk/itinerary/*` to the Worker; the rest of the address stays the website.
+   (Not `/trip/`: those are old WordPress tour addresses that redirect to the new tours.)
+
 ## Publish on Cloudflare Pages (one time)
 
 Every push builds the site on GitHub (`.github/workflows/publish.yml`) and sends it to Cloudflare Pages.

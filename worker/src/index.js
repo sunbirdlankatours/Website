@@ -33,6 +33,7 @@
                                     saved it first (409, with their version)
      DELETE /api/planner?id=N
    The live chat with travellers, and the phones that ring for it: see chat.js.
+   Client trips (itinerary PDFs sent to a client as a link, at sunbirdtours.lk/itinerary/…): see trips.js.
 
    Setting it up (once): in Cloudflare, give the Worker a D1 database binding called DB, and the
    secrets SETUP_CODE and GITHUB_TOKEN (a GitHub key that may change GITHUB_REPO, see wrangler.toml).
@@ -44,6 +45,7 @@ import {
   Stop, stop, refuse, json, iso, b64, unb64, sha256hex, randomPass, sameText, cleanEmail, cleanName, readJson, senderOf, enc, EMAIL,
 } from "./common.js";
 import * as chat from "./chat.js";
+import * as trips from "./trips.js";
 import { mailLater } from "./mail.js";
 export { Desk } from "./desk.js";
 
@@ -142,6 +144,7 @@ function ready(db) {
         updated_by TEXT NOT NULL DEFAULT ''
       )`),
       ...chat.tables(db),
+      ...trips.tables(db),
     ]).catch(e => { tablesReady = null; throw e; });
   }
   return tablesReady;
@@ -150,6 +153,9 @@ function ready(db) {
 // ------------------------------------------------------------------ the door
 export default {
   async fetch(request, env, ctx) {
+    // a client opening their itinerary link: a page, not the API (see trips.js)
+    const p = new URL(request.url).pathname;
+    if (p === trips.PATH || p.startsWith(trips.PATH + "/")) return trips.visit(request, env, ctx, ready);
     const origin = request.headers.get("Origin") || "";
     const crossSite = origin !== "" && origin !== "null";
     const known = crossSite && allowedOrigin(origin, env);
@@ -161,7 +167,7 @@ export default {
         status: 204,
         headers: {
           "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Trip",
           "Access-Control-Max-Age": "86400",
         },
       });
@@ -234,6 +240,15 @@ async function handle(request, env, ctx) {
       if (m === "POST") return await addPlan(c, me);
       if (m === "PATCH") return await changePlan(c, me);
       if (m === "DELETE") return await deletePlan(c);
+    } else if (path === "/api/trips") { // client trips: itinerary PDFs sent as a link (trips.js)
+      const me = await signedIn(c);
+      if (m === "GET") return await trips.list(c);
+      if (m === "POST") return await trips.add(c, me);
+      if (m === "PATCH") return await trips.change(c, me);
+      if (m === "DELETE") return await trips.remove(c);
+    } else if (path === "/api/trips/pdf") {
+      const me = await signedIn(c);
+      if (m === "POST") return await trips.replacePdf(c, me);
     } else if (path.startsWith("/api/site/")) {
       const me = await signedIn(c);
       const what = path.slice("/api/site/".length);

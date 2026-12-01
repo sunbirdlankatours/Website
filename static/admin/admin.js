@@ -569,6 +569,7 @@
   const NAV = [
     ['#/', 'Home', 'home'],
     ['#/inquiries', 'Inquiries', 'mail'],
+    ['#/trips', 'Client trips', 'link'],
     ['#/team', 'Team', 'user'],
     ['#/photos', 'Photos', 'photo'],
     null,
@@ -602,6 +603,8 @@
     list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
     plan: 'M9 4h6v3H9zM9 5.5H6V21h12V5.5h-3M9 13.5l2 2 4-4',
     mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
+    link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    chat: 'M4 20l1.3-3.9A8 8 0 1 1 8 19z',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0',
     ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
     up: 'M12 19V5M5 12l7-7 7 7', down: 'M12 5v14M5 12l7 7 7-7', x: 'M6 6l12 12M18 6L6 18',
@@ -1457,6 +1460,7 @@
     const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
     const tiles = [
       ['#/inquiries', 'Inquiries', inq.counts.new ? plural(inq.counts.new, 'new letter') : 'From the website', 'Read and answer trip requests', 'mail'],
+      ['#/trips', 'Client trips', trip.items ? plural(trip.items.length, 'link') : 'Itinerary PDFs', 'Send an itinerary on WhatsApp', 'link'],
       ['#/planner', 'Planner', plan.items ? plural(planTours().filter(it => counted(it.data)).length, 'tour') + ' to make' : 'New tours to make', 'The line-up and its gaps', 'plan'],
       ['#/photos', 'Photos', plural(images().length, 'photo'), 'Upload, replace and find photos', 'photo'],
       ['#/c/tours', 'Tours', plural(n('content/tours/'), 'tour'), 'Days, photos, months and text', 'map'],
@@ -1864,6 +1868,7 @@
       inqAuth.user = null;
       inq.items = null;
       plan.items = null;
+      trip.items = null;
       try { localStorage.removeItem(INQ_KEY); sessionStorage.removeItem(INQ_KEY); } catch (e) { /* nothing stored */ }
       setInquiryBadge();
     },
@@ -2251,6 +2256,268 @@
       h('section.card', h('div.card-head', h('h2', 'The team')), list),
       h('section.card', h('div.card-head', h('h2', 'Add someone'),
         h('p.card-help', 'Everyone on the team can change the website and read every inquiry, so only add people you trust.')), addForm)));
+  }
+
+  // ------------------------------------------------------------------ client trips
+  // A client's itinerary PDF, sent as a link (sunbirdtours.lk/itinerary/…) to share on WhatsApp. The inquiry
+  // box keeps the PDFs in Cloudflare (Workers KV, 1 GB free), not in the website's files, which are public on
+  // GitHub (worker/src/trips.js).
+  const trip = { items: null, on: true, made: 0, used: 0, space: 0 };
+  const TRIP_MAX = 25 * 1048576;
+
+  async function loadTrips() {
+    const d = await inqApi('GET', '/api/trips');
+    trip.items = d.items; trip.on = d.on !== false; trip.used = d.used || 0; trip.space = d.space || 0;
+    return d;
+  }
+
+  // sends a PDF to the inquiry box, with a progress bar (fetch can't show how far an upload is)
+  function tripSend(path, query, file, meta, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', inqBase() + path + (query || ''));
+      x.setRequestHeader('Accept', 'application/json');
+      x.setRequestHeader('Authorization', 'Bearer ' + inqAuth.token);
+      x.setRequestHeader('Content-Type', 'application/pdf');
+      x.setRequestHeader('X-Trip', encodeURIComponent(JSON.stringify(meta)));
+      x.upload.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+      x.onload = () => {
+        let data = null;
+        try { data = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+        if (x.status >= 200 && x.status < 300 && data) return resolve(data);
+        const err = new Error((data && (data.error || data.message)) || 'The inquiry box did not answer (' + x.status + ').');
+        err.status = x.status;
+        err.setup = data && data.setup;
+        if (x.status === 401 && data && data.signin) { inqAuth.clear(); setTimeout(() => teamLogin(err.message), 0); }
+        reject(err);
+      };
+      x.onerror = () => { const e = new Error('Could not reach the inquiry box. Check the internet connection and try again.'); e.status = 0; reject(e); };
+      x.send(file);
+    });
+  }
+
+  const tripName = it => it.client || it.title || it.file_name || 'Client trip';
+  const tripMsg = it => (it.client ? 'Hello ' + it.client + ',' : 'Hello,') + '\n\nHere is your Sri Lanka itinerary from Sunbird Lanka Tours'
+    + (it.title ? ' (' + it.title + ')' : '') + ':\n' + it.link
+    + '\n\nYou can open it on your phone, save the PDF, and share the link with everyone travelling with you.';
+  const tripWa = it => 'https://wa.me/' + waDigits(it.phone) + '?text=' + encodeURIComponent(tripMsg(it));
+  const tripOpened = it => (it.opens ? 'Opened ' + plural(it.opens, 'time') + ' · last ' + whenText(it.last_open) : 'Not opened yet');
+  async function copyLink(link) {
+    try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (e) { window.prompt('Copy this link:', link); }
+  }
+  const tripButtons = (it, small) => [
+    h('button.btn' + (small ? '.sm' : '.gold'), { type: 'button', onclick: () => copyLink(it.link) }, icon('copy'), small ? 'Copy' : 'Copy link'),
+    h('a.btn' + (small ? '.sm' : ''), { href: tripWa(it), target: '_blank', rel: 'noopener', title: it.phone ? 'Opens WhatsApp with ' + it.phone : 'Opens WhatsApp: choose who to send it to' }, icon('chat'), small ? 'WhatsApp' : 'Send on WhatsApp'),
+  ];
+
+  // a box to drop a PDF on (or click to choose one); pick(file) gets the file once it's checked
+  function pdfDrop(text, pick) {
+    const input = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
+    const shown = h('span.tr-drop-text', text);
+    const box = h('label.tr-drop', icon('upload'), shown, h('small', 'PDF, up to 25 MB'), input);
+    const take = f => {
+      if (!f) return;
+      if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { toast('That isn’t a PDF. Save the itinerary as a PDF first.', { bad: true }); return; }
+      if (f.size > TRIP_MAX) { toast('That PDF is ' + kb(f.size) + '. The most is 25 MB: save it again with smaller photos (in Word: Save as → PDF → Minimum size).', { bad: true }); return; }
+      pick(f);
+    };
+    input.addEventListener('change', () => { take(input.files[0]); input.value = ''; });
+    box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('drop'); });
+    box.addEventListener('dragleave', () => box.classList.remove('drop'));
+    box.addEventListener('drop', e => { e.preventDefault(); box.classList.remove('drop'); take(e.dataTransfer.files[0]); });
+    return { box, show: t => { shown.textContent = t; } };
+  }
+
+  function tripsBlocked(e) {
+    if (e && e.setup === 'kv') {
+      return h('div.note', h('b', 'Client trips aren’t switched on yet. '), 'The inquiry box needs its KV space for the PDFs (',
+        h('code', 'npx wrangler kv namespace create sunbird-trips'), ', then send the inquiry box to Cloudflare again; README.md → Client trips).');
+    }
+    if (e && e.status === 404) {
+      return h('div.note', h('b', 'The inquiry box doesn’t have client trips yet. '), 'Its new version (with trips.js) still has to be sent to Cloudflare with ', h('code', 'npx wrangler deploy'), '.');
+    }
+    return inquiryBlocked(e);
+  }
+
+  async function viewTrips(id) {
+    const sub = 'Send a client their itinerary as a link. They open it on their phone, save the PDF, and share it with everyone travelling with them.';
+    const blank = body => main.replaceChildren(page('Website', 'Client trips', sub, body));
+    if (!inqBase()) return blank(inquiryBlocked(null));
+    if (!inqAuth.token) return teamLogin();
+    // fetched every time, so "Opened 3 times" is up to date
+    if (!trip.items) loading('Opening the client trips…');
+    try { await loadTrips(); } catch (e) {
+      if (e.status === 401) return; // the sign-in screen is shown
+      if (!trip.items || e.status !== 0) return blank(tripsBlocked(e));
+      toast(e.message, { bad: true }); // offline for a moment: show what we had
+    }
+    if (id) return viewTrip(Number(id));
+
+    // a new link
+    const field = (label, input, help) => h('label.field', h('span.f-label', label), input, help ? h('span.f-help', help) : null);
+    const client = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: Anna & Tom Müller' });
+    const title = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: 12 days of culture, tea country & beaches' });
+    const phone = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: +49 151 2345 6789' });
+    let file = null;
+    const drop = pdfDrop('Drop the itinerary PDF here, or click to choose it', f => {
+      file = f;
+      drop.box.classList.add('has');
+      drop.show(f.name + ' · ' + kb(f.size));
+      if (!title.value && !client.value) client.focus();
+    });
+    const bar = h('div.tr-progress', { hidden: true }, h('i'));
+    const msg = h('span.muted.small');
+    const make = h('button.btn.gold', { type: 'submit' }, icon('link'), 'Make the link');
+    const form = h('form.tr-new',
+      drop.box,
+      h('div.fields',
+        field('Client’s name', client, 'Shown on their page as “Prepared for …”.'),
+        field('Trip name', title, 'The big heading on their page. Leave it empty for “Your Sri Lanka itinerary”.'),
+        field('Client’s WhatsApp number', phone, 'Optional. Only for the Send on WhatsApp button here; the client never sees it.'),
+        h('div.field.tr-make', make, msg)),
+      bar);
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      if (!file) { toast('Choose the itinerary PDF first.', { bad: true }); return; }
+      make.disabled = true;
+      bar.hidden = false;
+      msg.textContent = 'Uploading…';
+      try {
+        const r = await tripSend('/api/trips', '', file, { client: client.value, title: title.value, phone: phone.value, file: file.name },
+          p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; msg.textContent = p < 1 ? 'Uploading… ' + Math.round(p * 100) + '%' : 'Making the link…'; });
+        trip.items.unshift(r.item);
+        trip.made = r.item.id;
+        viewTrips();
+        toast('Link ready for ' + tripName(r.item));
+      } catch (e) {
+        make.disabled = false;
+        bar.hidden = true;
+        msg.textContent = '';
+        toast(e.message, { bad: true });
+      }
+    });
+
+    // the link just made, ready to send
+    const made = trip.items.find(it => it.id === trip.made);
+    const ready = made ? h('section.card.tr-ready',
+      h('div.card-head', h('h2', 'Link ready'), h('p.card-help', 'For ', h('b', tripName(made)), '. Send it on WhatsApp, or copy it into an email.')),
+      h('div.tr-link', h('input', { type: 'text', readOnly: true, value: made.link, onfocus: e => e.target.select() }), tripButtons(made),
+        h('a.btn', { href: made.link + '?team', target: '_blank', rel: 'noopener', title: 'See the page the client sees (your visit isn’t counted)' }, icon('ext'), 'See their page'))) : null;
+    trip.made = 0;
+
+    // every link made
+    const q = h('input.search', { type: 'search', placeholder: 'Search names and trips…' });
+    const list = h('div.doc-list.tr-list');
+    const draw = () => {
+      const s = q.value.trim().toLowerCase();
+      const rows = trip.items.filter(it => !s || [it.client, it.title, it.file_name, it.phone, it.created_by].join(' ').toLowerCase().includes(s));
+      if (!rows.length) {
+        list.replaceChildren(h('p.inq-empty', s ? 'Nothing matches that search.' : 'No links yet. Drop a PDF above to make the first one.'));
+        return;
+      }
+      list.replaceChildren(...rows.map(it => h('div.doc-row.team-row.tr-row' + (it.active ? '' : '.off'),
+        h('div.inq-av', tripName(it).trim().charAt(0).toUpperCase()),
+        h('div.dr-text',
+          h('a.tr-name', { href: '#/trips/' + it.id }, tripName(it), it.client && it.title ? h('span.inq-country', ' · ' + it.title) : null,
+            it.active ? null : h('span.inq-pill', 'Off')),
+          h('small', [tripOpened(it), 'made ' + whenText(it.created) + (it.created_by ? ' by ' + it.created_by : '')].join(' · '))),
+        h('div.team-acts', it.active ? tripButtons(it, true) : null, h('a.btn.sm.ghost', { href: '#/trips/' + it.id }, 'Manage')))));
+    };
+    q.addEventListener('input', debounce(draw, 120));
+    draw();
+
+    // the free space for PDFs (1 GB): shown always, and as a warning when it's nearly full
+    const share = trip.space ? trip.used / trip.space : 0;
+    const space = trip.space ? h('p.tr-space' + (share > 0.8 ? '.full' : ''),
+      h('span.tr-meter', h('i', { style: { width: Math.min(100, Math.max(share ? 1 : 0, share * 100)).toFixed(1) + '%' } })),
+      'Space for PDFs: ' + kb(trip.used) + ' of ' + (trip.space >= 900 * 1048576 ? '1 GB' : kb(trip.space)) + ' used',
+      share > 0.8 ? '. Nearly full: delete the links of trips that are over.' : '') : null;
+
+    main.replaceChildren(page('Website', 'Client trips', sub,
+      trip.on ? null : tripsBlocked({ setup: 'kv' }),
+      ready,
+      h('section.card', h('div.card-head', h('h2', 'New link')), form),
+      h('section.card', h('div.card-head.tr-head', h('h2', 'Links'), trip.items.length > 6 ? q : null), list),
+      space));
+  }
+
+  function viewTrip(id) {
+    const it = trip.items.find(x => x.id === id);
+    if (!it) return notFound();
+    const back = h('a', { href: '#/trips' }, 'Client trips');
+    const field = (label, input, help) => h('label.field', h('span.f-label', label), input, help ? h('span.f-help', help) : null);
+    const put = item => { Object.assign(it, item); };
+
+    // the details on their page
+    const client = h('input', { type: 'text', value: it.client });
+    const title = h('input', { type: 'text', value: it.title, placeholder: 'Your Sri Lanka itinerary' });
+    const phone = h('input', { type: 'text', value: it.phone });
+    const save = h('button.btn.sm', { type: 'submit', disabled: true }, 'Save');
+    const details = h('form.fields',
+      field('Client’s name', client, 'Shown on their page as “Prepared for …”.'),
+      field('Trip name', title, 'The big heading on their page.'),
+      field('Client’s WhatsApp number', phone, 'Only for the Send on WhatsApp button.'),
+      h('div.field.tr-make', save));
+    const dirty = () => { save.disabled = client.value === it.client && title.value === it.title && phone.value === it.phone; };
+    [client, title, phone].forEach(i => i.addEventListener('input', dirty));
+    details.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      save.disabled = true;
+      try {
+        put((await inqApi('PATCH', '/api/trips', '', { id: it.id, client: client.value, title: title.value, phone: phone.value })).item);
+        toast('Saved. Their page shows it straight away.');
+        viewTrip(id);
+      } catch (e) { dirty(); toast(e.message, { bad: true }); }
+    });
+
+    // a new version of the PDF, same link
+    const bar = h('div.tr-progress', { hidden: true }, h('i'));
+    const drop = pdfDrop('Drop the new PDF here, or click to choose it', async f => {
+      if (!await confirmBox('Replace the PDF?', '“' + f.name + '” takes the place of “' + (it.file_name || 'the old PDF') + '”. The link stays the same, so ' + (it.client || 'the client') + ' sees the new version as soon as it’s uploaded.', 'Replace')) return;
+      bar.hidden = false;
+      drop.show('Uploading ' + f.name + '…');
+      try {
+        put((await tripSend('/api/trips/pdf', '?id=' + it.id, f, { file: f.name }, p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; })).item);
+        toast('New PDF uploaded. The same link now shows it.');
+        viewTrip(id);
+      } catch (e) {
+        bar.hidden = true;
+        drop.show('Drop the new PDF here, or click to choose it');
+        toast(e.message, { bad: true });
+      }
+    });
+
+    const onOff = async () => {
+      const on = !it.active;
+      if (!on && !await confirmBox('Switch off this link?', 'Anyone who opens it sees “This itinerary has been put away” and a button to ask you on WhatsApp. You can switch it on again later.', 'Switch off')) return;
+      try {
+        put((await inqApi('PATCH', '/api/trips', '', { id: it.id, active: on })).item);
+        toast(on ? 'The link works again' : 'Link switched off');
+        viewTrip(id);
+      } catch (e) { toast(e.message, { bad: true }); }
+    };
+    const del = async () => {
+      if (!await confirmBox('Delete this link and its PDF?', 'The PDF for ' + tripName(it) + ' is removed for good, and the link stops working. This can’t be undone.', 'Delete', true)) return;
+      try {
+        await inqApi('DELETE', '/api/trips', '?id=' + it.id);
+        trip.items = trip.items.filter(x => x !== it);
+        toast('Link and PDF deleted');
+        location.hash = '#/trips';
+      } catch (e) { toast(e.message, { bad: true }); }
+    };
+
+    main.replaceChildren(page(back, tripName(it), 'Made ' + fullDate(it.created) + (it.created_by ? ' by ' + it.created_by : ''),
+      it.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Anyone who opens it sees “This itinerary has been put away”.'),
+      h('section.card', h('div.card-head', h('h2', 'The link'), h('p.card-help', tripOpened(it) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
+        h('div.tr-link', h('input', { type: 'text', readOnly: true, value: it.link, onfocus: e => e.target.select() }), it.active ? tripButtons(it) : null,
+          h('a.btn', { href: it.link + '?team', target: '_blank', rel: 'noopener' }, icon('ext'), 'See their page'))),
+      h('section.card', h('div.card-head', h('h2', 'The PDF'),
+        h('p.card-help', h('b', it.file_name || 'itinerary.pdf'), ' · ' + kb(it.size) + ' · ' + (it.version > 1 ? 'replaced ' : 'uploaded ') + whenText(it.updated || it.created) + (it.updated_by ? ' by ' + it.updated_by : ''))),
+        drop.box, bar,
+        h('p.f-help', 'Changed the itinerary? Upload the new PDF here. The link stays the same, so there’s nothing new to send.')),
+      h('section.card', h('div.card-head', h('h2', 'Details')), details),
+      h('p.tr-end', h('button.btn.sm', { type: 'button', onclick: onOff }, it.active ? 'Switch off the link' : 'Switch the link on again'),
+        h('button.btn.sm.danger-text', { type: 'button', onclick: del }, 'Delete the link and PDF'))));
   }
 
   // ------------------------------------------------------------------ planner
@@ -2664,8 +2931,8 @@
     });
     window.scrollTo(0, 0);
     const [a, b, c] = parts;
-    // editing the website isn't connected yet (no GitHub key in Cloudflare): Inquiries, Team and Planner still work
-    if (S.siteError && a !== 'inquiries' && a !== 'team' && a !== 'planner') {
+    // editing the website isn't connected yet (no GitHub key in Cloudflare): Inquiries, Team, Planner and Client trips still work
+    if (S.siteError && !['inquiries', 'team', 'planner', 'trips'].includes(a)) {
       return main.replaceChildren(page('Website', 'Editing the website isn’t connected yet', null,
         h('div.note', S.siteError, ' Until then, Inquiries and Team work as usual.'),
         h('p', h('a.btn', { href: '#/inquiries' }, icon('mail'), 'Inquiries'), ' ', h('a.btn', { href: '#/team' }, icon('user'), 'Team'))));
@@ -2674,6 +2941,7 @@
     if (a === 'photos') return viewPhotos(b);
     if (a === 'inquiries') return viewInquiries(b).catch(showError);
     if (a === 'team') return viewTeam().catch(showError);
+    if (a === 'trips') return viewTrips(b).catch(showError);
     if (a === 'planner') return viewPlanner(b, c).catch(showError);
     if (a === 'c' && c) return viewDoc(b, c).catch(showError);
     if (a === 'c') return viewCollection(b).catch(showError);
