@@ -561,6 +561,77 @@
     .sort((a, b) => ((+a.order || 999) - (+b.order || 999)) || String(a.title || a.slug).localeCompare(String(b.title || b.slug)));
   const placeNames = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md'))
     .map(f => docMeta(f.path).name).filter(Boolean).sort();
+  // the places for a day's place box: the name as itineraries write it ("Yala", not "Yala National Park"), and its region
+  const placeList = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md')).map(f => {
+    const m = docMeta(f.path);
+    return { name: String(m.name || '').replace(/\s+National Park$/, ''), region: m.region || '' };
+  }).filter(p => p.name).sort((a, b) => a.name.localeCompare(b.name));
+
+  // A day's place: type, and pick from our destinations (names that start with what you typed come first). A day
+  // that travels is "Kandy → Ella": typing -> makes the arrow, and the list then offers the next place. (The
+  // browser's own suggestion list couldn't: it only matches the whole box, and anywhere in a name.)
+  let pickN = 0;
+  function placeInput(value, onChange, placeholder) {
+    const id = 'pk' + (++pickN);
+    const inp = h('input', { type: 'text', value: value || '', placeholder: placeholder || '', autocomplete: 'off', spellcheck: false,
+      role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id + '-l' });
+    const box = h('div.pick-list', { id: id + '-l', role: 'listbox', hidden: true });
+    let items = [], at = -1;
+    const parts = () => inp.value.split(/\s*→\s*/);
+    const typed = () => parts()[parts().length - 1].trim();
+    const close = () => { box.hidden = true; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); at = -1; };
+    const light = () => {
+      box.querySelectorAll('.pick-o').forEach((o, k) => { o.classList.toggle('on', k === at); o.setAttribute('aria-selected', k === at ? 'true' : 'false'); });
+      const o = at >= 0 ? document.getElementById(id + '-' + at) : null;
+      if (o) { inp.setAttribute('aria-activedescendant', o.id); o.scrollIntoView({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant');
+    };
+    const mark = (name, q) => {
+      const i = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+      return i < 0 ? name : [name.slice(0, i), h('b', name.slice(i, i + q.length)), name.slice(i + q.length)];
+    };
+    const choose = k => {
+      const ps = parts();
+      ps[ps.length - 1] = items[k].name;
+      inp.value = ps.join(' → ');
+      onChange(inp.value);
+      close();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    };
+    const open = () => {
+      const q = typed().toLowerCase();
+      const all = placeList();
+      // names that start with it, then a word in the name that does (Nuwara Eliya for "E"); the middle of a word
+      // only from 3 letters on
+      const starts = all.filter(p => p.name.toLowerCase().startsWith(q));
+      const word = all.filter(p => !starts.includes(p) && p.name.toLowerCase().split(/[\s’'-]+/).some(w => w.startsWith(q)));
+      items = starts.concat(word, q.length < 3 ? [] : all.filter(p => !starts.includes(p) && !word.includes(p) && p.name.toLowerCase().includes(q)));
+      if (items.length === 1 && items[0].name.toLowerCase() === q) items = [];   // already written in full
+      if (!items.length) { close(); return; }
+      at = q ? 0 : -1;
+      box.replaceChildren(...items.map((p, k) => h('div.pick-o', { id: id + '-' + k, role: 'option', 'aria-selected': 'false',
+        onmousedown: e => { e.preventDefault(); choose(k); } }, h('span', mark(p.name, q)), h('small', p.region))),
+        ...(parts().length > 1 ? [] : [h('p.pick-tip', 'Travelling on the same day? Type ', h('kbd', '->'), ' for the next place.')]));
+      box.hidden = false;
+      inp.setAttribute('aria-expanded', 'true');
+      box.scrollTop = 0;
+      light();
+    };
+    inp.addEventListener('input', () => {
+      if (/->/.test(inp.value)) inp.value = inp.value.replace(/\s*->\s*/g, ' → ');   // -> becomes the arrow
+      onChange(inp.value);
+      open();
+    });
+    inp.addEventListener('focus', open);
+    inp.addEventListener('blur', () => setTimeout(close, 150));
+    inp.addEventListener('keydown', e => {
+      if (box.hidden) { if (e.key === 'ArrowDown') { e.preventDefault(); open(); } return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); light(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); light(); }
+      else if ((e.key === 'Enter' || e.key === 'Tab') && at >= 0 && typed()) { if (e.key === 'Enter') e.preventDefault(); choose(at); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    });
+    return h('div.pick', inp, box);
+  }
 
   // ====================================================================== page shell
   const app = document.getElementById('app');
@@ -1296,7 +1367,7 @@
       const label = textInput(d.label, v => { d.label = v; no.lastChild.textContent = bigNo(v); no.firstChild.textContent = /^days/i.test(v) ? 'Days' : 'Day'; s.touch(); }, { placeholder: 'Day 1' });
       label.classList.add('day-label');
       label.title = 'The day number. Write “Days 2–3” for a stay of more than one day.';
-      const place = textInput(d.place, v => { d.place = v; s.touch(); }, { placeholder: 'Place, e.g. Kandy or Kandy → Ella', list: 'dl-places' });
+      const place = placeInput(d.place, v => { d.place = v; s.touch(); }, 'Place, e.g. Kandy or Kandy → Ella');
       const title = textInput(d.title, v => { d.title = v; s.touch(); }, { placeholder: 'What the day is about' });
       const bullets = textInput(d.bullets.join('\n'), v => { d.bullets = v.split('\n').map(x => x.replace(/^\s*[-*•]\s*/, '')); s.touch(); }, { multiline: true, rows: 3, placeholder: 'One activity per line' });
       const extra = d.before.length || d.after.length

@@ -588,3 +588,17 @@ body.has-savebar .toasts { bottom: 92px; }
 .live-state { display: inline-flex; align-items: center; margin: 14px 0 0; padding: 7px 14px; border-radius: 99px; font: 600 13px/1.3 var(--ui); }
 .live-state.live { background: #e8f4ed; color: #1f6b41; }
 .live-state.off { background: #fbeceb; color: #9a2c25; }
+
+/* a day's place: our own suggestion list (admin.js placeInput) */
+.pick { position: relative; min-width: 0; }
+.day-titles .pick input { font-weight: 600; }
+.pick-list { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 340px; max-height: 320px;
+  overflow-y: auto; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 16px 40px rgba(17, 61, 72, .16); }
+.pick-list[hidden] { display: none; }
+.pick-o { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding: 9px 12px; border-radius: 7px;
+  font: 500 14px/1.3 var(--ui); color: var(--ink); cursor: pointer; }
+.pick-o b { font-weight: 800; color: var(--blue); }
+.pick-o small { flex: none; font: 500 12px/1 var(--body); color: var(--muted); }
+.pick-o:hover, .pick-o.on { background: #eef7fb; }
+.pick-tip { margin: 4px 0 0; padding: 9px 12px 5px; border-top: 1px solid var(--line-soft); font-size: 12px; line-height: 1.4; color: var(--muted); }
+.pick-tip kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font: 600 11px/1.3 var(--ui); color: var(--ink); font-feature-settings: "calt" 0, "liga" 0; }   /* (the font would draw -> as an arrow) */
