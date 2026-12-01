@@ -1,0 +1,11 @@
+# Kurutu gee: the lines our guests scratched into the wall on /kurutu-gee/. Newest trip first on the page.
+# Format:  line | name | from | tour | when | english
+#   line: the guest's own words, never changed. " / " starts a new line in the verse.
+#   name: first name only
+#   from: their country (optional)
+#   tour: the tour's file name in content/tours (like family-tour), or empty for a trip we planned just for them
+#   when: the month they travelled, like Mar 2026
+#   english: only for lines in another language: what it says in English, written by the team
+#
+# While this file has no lines, a copy of the site on this computer shows the made-up sample lines in
+# sketches/kurutu-gee/sample-lines.txt, so the wall can be designed. The live site never shows them.

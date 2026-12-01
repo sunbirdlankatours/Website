@@ -252,6 +252,11 @@ MORE_IN = {"Cultural Triangle": "More in the Cultural Triangle", "Hill country":
            "North & east": "More in the north and east"}
 
 
+def is_draft(t):
+    """A tour marked "draft: true": a first draft the team hasn't written yet (see Site: never on the live site)."""
+    return str(t.get("draft", "")).strip().lower() in ("true", "yes", "1")
+
+
 def tour_days(t):
     """A tour's length in days, from its duration ("10 days", "1 day"); 0 when it has none."""
     m = re.search(r"\d+", str(t.get("duration", "")))
@@ -469,9 +474,24 @@ class Site:
         self.s = read_settings(os.path.join(CONTENT, "settings.txt"))
         self.menu = read_menu(os.path.join(CONTENT, "menu.txt"))
         self.tours = self.load_dir("tours")
+        # draft tours ("draft: true") are built on this computer, with a Draft label, so the team can read them; the
+        # live build (GitHub Actions) leaves them out, so a draft can't go live by mistake, even if it's committed
+        if os.environ.get("GITHUB_ACTIONS"):
+            self.tours = [t for t in self.tours if not is_draft(t)]
         self.places = self.load_dir("destinations")
         self.posts = sorted(self.load_dir("posts"), key=lambda p: p["date"], reverse=True)
         self.pages = self.load_dir("pages")
+        # a page marked "draft: true" (like Kurutu gee while it's being made) is built on this computer only
+        if os.environ.get("GITHUB_ACTIONS"):
+            self.pages = [p for p in self.pages if not is_draft(p)]
+        # Kurutu gee: the lines our guests scratched into the wall (content/kurutu-gee.txt). While it has none, a
+        # copy of the site on this computer shows the made-up sample lines in sketches/kurutu-gee/ instead, so the
+        # wall can be designed; they are never on the live site.
+        self.kurutu = read_rows(os.path.join(CONTENT, "kurutu-gee.txt"))
+        self.kurutu_sample = False
+        sample = os.path.join(ROOT, "sketches", "kurutu-gee", "sample-lines.txt")
+        if not self.kurutu and not os.environ.get("GITHUB_ACTIONS") and os.path.exists(sample):
+            self.kurutu, self.kurutu_sample = read_rows(sample), True
         self.testimonials = read_rows(os.path.join(CONTENT, "testimonials.txt"))
         self.partners = read_rows(os.path.join(CONTENT, "partners.txt"))
         self.representatives = read_rows(os.path.join(CONTENT, "representatives.txt"))
@@ -578,7 +598,7 @@ class Site:
 
     def asset_version(self):
         h = hashlib.md5()
-        for f in ("css/site.css", "js/site.js"):
+        for f in ("css/site.css", "js/site.js", "js/kurutu.js"):
             p = os.path.join(STATIC, f)
             if os.path.exists(p):
                 h.update(open(p, "rb").read())
@@ -823,6 +843,7 @@ class Builder:
     # ones at the end)
     TF_WHO = ["on my own", "a couple", "a family with kids", "a group of friends", "a family with our parents"]
     TF_LEN = ["a single day", "4 to 6 days", "about a week", "10 to 12 days", "two weeks or more"]
+    TF_LEN_DAYS = [(1, 1), (2, 6), (7, 8), (9, 13), (14, 99)]   # the days each length takes in (site.js LEN)
 
     def tour_finder(self):
         """{{tour-finder}}: the whole of /tours/ in one place, in two parts.
@@ -922,8 +943,10 @@ class Builder:
             '<div class="tf-top" id="find">'
             '<p class="ci-kicker">Find your tour</p>'
             # the moments are asked before the length, so the length question can say how long their tours take
-            '<p class="tf-say" aria-live="polite"><span class="tf-me">We’re</span> {b0}, travelling in {b1}, '
-            'and <span class="tf-we">we’d</span> love {b3}. <span class="tf-got">We’ve</span> got {b2}.</p>'
+            # (each answer and the comma or full stop after it sit in a .tf-nb, so the stop never drops to a line of its own)
+            '<p class="tf-say" aria-live="polite"><span class="tf-me">We’re</span> <span class="tf-nb">{b0},</span> travelling in '
+            '<span class="tf-nb">{b1},</span> and <span class="tf-we">we’d</span> love <span class="tf-nb">{b3}.</span> '
+            '<span class="tf-got">We’ve</span> got <span class="tf-nb">{b2}.</span></p>'
             '<div class="tf-ask"><div class="tf-ask-head"><p class="tf-q">Who’s coming?</p><p class="tf-step">1 of 4</p></div>'
             '<p class="tf-hint" hidden></p>'
             '<div class="tf-chips" role="group" aria-label="Answers"></div>'
@@ -1991,6 +2014,24 @@ class Builder:
             self._tour_wx[t["slug"]] = out
         return self._tour_wx[t["slug"]]
 
+    def planner_data(self):
+        """/data/planner.json: what the admin panel's Planner counts the gaps with, made the tour finder's way so the
+        two can't drift apart: the finder's moments, lengths and who's coming; each tour's days, category words,
+        moments and weather along its route (tour_wx); every destination's weather (a planned tour's weather comes
+        from its places) and the weather regions. The Planner applies the finder's own rules to them (site.js rank)."""
+        w = self.site.weather
+        words_of = lambda t: [self.site.cat_by_slug[s].get("word") for s in tour_themes(t) if s in self.site.cat_by_slug]
+        return {"months": MONTHS, "who": self.TF_WHO,
+                "len": [[n, lo, hi] for n, (lo, hi) in zip(self.TF_LEN, self.TF_LEN_DAYS)],
+                "words": [c.get("word") for c in self.site.cats if c.get("word")],
+                "moments": [[mo["key"], mo["chip"]] for mo in self.moments()],
+                "tours": [{"title": t["title"], "slug": t["slug"], "days": tour_days(t), "words": words_of(t),
+                           "moments": self.tour_moments(t), "wx": self.tour_wx(t)[0]} for t in self.site.tours
+                          if not is_draft(t)],   # (a draft is still a planned tour in the Planner: not counted twice)
+                "places": [[p.get("name") or p["slug"], p["slug"], p.get("season") or ""] for p in self.site.places],
+                "regions": [[r["name"], r["places"], r["code"]] for r in w["regions"]] if w else [],
+                "built": datetime.date.today().isoformat()}
+
     def monsoon_dial(self):
         """{{monsoon-dial}}: the map of Sri Lanka inside a ring of the twelve months, each month's slice cut in three
         by small marks (early, mid, late). A small sun travels round the ring to the chosen part of a month, the
@@ -2400,6 +2441,160 @@ class Builder:
         return ('<section class="band guests tour-guests" id="guests"><div class="wrap"><p class="kicker">Guests’ words</p>'
                 '<h2 class="gw-title">%s</h2>%s</div></section>' % (m.group(1) if m else "Guests who travelled with us", gw))
 
+    def kurutu_gee(self):
+        """{{kurutu-gee}} on /kurutu-gee/ (layout "wall"): the guests' wall. At Sigiriya, travellers scratched little
+        verses into the Mirror Wall for hundreds of years; our guests carry on the habit here, at the end of their trip.
+        js/kurutu.js draws the wall (glazed plaster, lit by a small sun that follows the pointer, or the phone's tilt)
+        and lights the carved words; the words themselves are real text, so Google and the language menu can read them.
+        Newest first, a big carved year where the year changes, older years a little fainter. At the end the first
+        line (an ancient Sigiri verse: first_line in the page) and "Leave your line", which opens the writing cover.
+        content/kurutu-gee.txt: line | name | from | tour | when | english"""
+        p = self.current
+        mon = {m: k for k, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+
+        def when(s):
+            m = re.match(r"\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{4})", s or "")
+            return (int(m.group(2)), mon.get(m.group(1).lower(), 0)) if m else (0, 0)
+
+        def carved(text):
+            """Each word its own carved piece (the sun lights them one by one); *word* = italics."""
+            return " ".join(('<em class="kg-cut">%s</em>' % esc(w[1:-1])) if len(w) > 2 and w[0] == w[-1] == "*"
+                            else '<span class="kg-cut">%s</span>' % esc(w) for w in text.split())
+
+        def lines(t):   # " / " starts a new line in a verse
+            return "<br>".join(esc(x.strip()) for x in t.split(" / "))
+
+        tours = {t["slug"]: t for t in self.site.tours}
+        rows = []
+        for row in self.site.kurutu:
+            line, name, frm, tour, went, english = (row + [""] * 6)[:6]
+            if line.strip():
+                rows.append(dict(line=line.strip(), name=name, frm=frm, tour=tours.get(tour.strip().lower()),
+                                 went=went, en=english))
+        rows.sort(key=lambda r: when(r["went"]), reverse=True)   # newest trip first
+        groups = []
+        for r in rows:
+            y = when(r["went"])[0]
+            if not groups or groups[-1][0] != y:
+                groups.append((y, []))
+            groups[-1][1].append(r)
+        newest = groups[0][0] if groups else 0
+        years = []
+        for y, items in groups:
+            lis = []
+            for r in items:
+                # each line sits a little crooked, the way people write on a wall: its tilt and drift come from its
+                # own words, so it stays the same on every build
+                h = int(hashlib.md5(r["line"].encode("utf-8")).hexdigest()[:12], 16)
+                n = len(r["line"])
+                size = "s" if n <= 48 else "m" if n <= 110 else "l"
+                span = {"s": 4, "m": 5, "l": 6}[size]   # of 12 columns on a computer; a line can start anywhere it fits
+                who = " · ".join(esc(x) for x in (r["name"], r["frm"]) if x)
+                trip = ('<a href="%s">%s</a>' % (esc(r["tour"]["url"]), esc(r["tour"]["title"]))) if r["tour"] else ""
+                what = " · ".join(x for x in (trip, esc(r["went"])) if x)
+                lis.append('<li class="kg-line kg-%s" style="--c:%d;--s:%d;--mt:%.0fpx;--r:%.2fdeg;--dy:%.0fpx;--dx:%.2frem">'
+                           '<blockquote class="kg-verse kg-cut">%s</blockquote><p class="kg-sign kg-cut">%s%s</p>%s</li>'
+                           % (size, 1 + (h >> 30) % (13 - span), span, ((h >> 40) % 100) * .7,
+                              ((h % 1000) / 1000 - .5) * 4.4, (((h >> 10) % 1000) / 1000 - .5) * 40,
+                              (((h >> 20) % 1000) / 1000 - .5) * 2, lines(r["line"]),
+                              ('<span>%s</span>' % who) if who else "", ('<span>%s</span>' % what) if what else "",
+                              ('<details class="kg-en"><summary>In English</summary><p>%s</p></details>' % esc(r["en"]))
+                              if r["en"] else ""))
+            years.append('<div class="kg-year" style="--fade:%.2f"><h2 class="kg-yr"><span class="kg-cut">%s</span></h2>'
+                         '<ol class="kg-lines">%s</ol></div>'
+                         % (max(.72, 1 - (newest - y) * .09) if y else .8, y or "Undated", "".join(lis)))
+        if not years:
+            years.append('<p class="kg-empty kg-cut">The wall is waiting for its first line.</p>')
+        # the first lines: an ancient verse from Sigiriya's Mirror Wall, "Sinhala | what it says | who and when"
+        verse, gist, where = (split_row(p.get("first_line") or "") + ["", "", ""])[:3]
+        first = ""
+        if verse:
+            first = ('<div class="kg-first"><p class="kg-k">%s</p><blockquote class="kg-verse kg-cut" lang="si">%s</blockquote>'
+                     '%s<p class="kg-sign kg-cut"><span>%s</span></p></div>'
+                     % (esc(p.get("first_kicker") or "Where it began"), lines(verse),
+                        ('<p class="kg-gist">%s</p>' % lines(gist)) if gist else "", esc(where)))
+        elif is_draft(p) or self.site.kurutu_sample:
+            first = ('<div class="kg-first kg-slot"><p class="kg-k">Where it began</p><p>The ancient Sigiri verse goes here: '
+                     'first_line in content/pages/kurutu-gee.md. Only this computer shows this note.</p></div>')
+        dated = [when(r["went"])[0] for r in rows if when(r["went"])[0]]
+        count = ("<strong>%d</strong> line%s from our guests%s" % (len(rows), "" if len(rows) == 1 else "s",
+                                                                    " since %d" % min(dated) if dated else "")) if rows else ""
+        pills = ('<p class="th-draft">Draft · only on this computer</p>' if is_draft(p) else "") + \
+                ('<p class="th-draft kg-sample">Made-up sample lines · only on this computer</p>' if self.site.kurutu_sample else "")
+        trips = sorted((t for t in self.site.tours if not is_draft(t)), key=lambda t: t["title"])
+        asks = p.get("write_asks") or ["What will you miss?", "What surprised you?", "Sri Lanka in one line"]
+        pen = (
+            '<div class="kg-pen" id="kg-pen" role="dialog" aria-modal="true" aria-labelledby="kg-pen-h" hidden>'
+            '<div class="kg-pen-veil"></div><div class="kg-pen-in">'
+            '<button type="button" class="kg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true">'
+            '<path d="M6 6l12 12M18 6 6 18"/></svg></button>'
+            '<p class="kg-k" id="kg-pen-h">{head}</p>'
+            '<div class="kg-slab"><label class="sr" for="kg-ta">Your line</label>'
+            '<textarea id="kg-ta" class="kg-ta" maxlength="240" rows="3" placeholder="{ph}"></textarea>'
+            '<div class="kg-carve" aria-hidden="true"></div>'
+            '<p class="kg-pen-sign" aria-hidden="true"><span></span><span></span></p></div>'
+            '<p class="kg-left"><b>240</b> letters left</p>'
+            '<p class="kg-asks"><span>Stuck? Try</span>{asks}</p>'
+            '<div class="kg-fields">'
+            '<label><span>First name</span><input name="name" autocomplete="given-name" maxlength="40"></label>'
+            '<label><span>From</span><input name="from" autocomplete="country-name" maxlength="40" placeholder="Your country"></label>'
+            '<label><span>Your trip</span><select name="tour"><option value="">A trip planned just for us</option>{opts}</select></label>'
+            '<label><span>When</span><select name="when"></select></label></div>'
+            '<div class="kg-pen-foot"><button type="button" class="btn gold kg-go">Scratch it</button>'
+            '<p class="kg-pen-note">{note}</p></div>'
+            '<p class="kg-pen-msg" role="status" aria-live="polite"></p>'
+            '</div><canvas class="kg-dust" aria-hidden="true"></canvas></div>'
+        ).format(head=esc(p.get("write_head") or "Your line on the wall"),
+                 ph=esc(p.get("write_placeholder") or "What did Sri Lanka leave in you?"),
+                 asks="".join('<button type="button">%s</button>' % esc(a) for a in asks),
+                 opts="".join('<option value="%s" data-url="%s">%s</option>' % (esc(t["slug"]), esc(t["url"]), esc(t["title"]))
+                              for t in trips),
+                 note=esc(p.get("write_note") or "Our team reads every line before it goes up on the wall."))
+        # "Leave your line" and its writing cover, only with "writing: on" in the page (off until guests' lines can
+        # really be saved and approved; until then the team adds the lines to content/kurutu-gee.txt)
+        write = ""
+        if str(p.get("writing", "")).strip().lower() in ("on", "yes", "true", "1"):
+            write = ('<div class="kg-write" id="write"><div class="wrap"><p class="kg-k">{w_k}</p><h2 class="kg-h">{w_t}</h2>'
+                     '<p class="kg-p">{w_p}</p><p class="kg-btns"><button type="button" class="btn gold kg-open-pen">{w_b}</button>'
+                     '<a class="btn ghost" href="/contact-us/#plan">Plan my trip</a></p></div></div>{pen}').format(
+                w_k=esc(p.get("write_kicker") or "Travelled with us?"), w_t=carved(p.get("write_title") or "Leave your *line.*"),
+                w_p=esc(p.get("write_text") or ""), w_b=esc(p.get("write_button") or "Write your line"), pen=pen)
+        return (
+            '<section class="kg" data-sample="{sample}">'
+            '<div class="kg-sky" aria-hidden="true"><canvas class="kg-gl"></canvas></div>'
+            '<div class="kg-open"><div class="wrap kg-open-in">{pills}<p class="kg-k">{kicker}</p>'
+            '<h1 class="kg-title">{title}</h1><p class="kg-tag">{tag}</p><p class="kg-story">{story}</p>'
+            '<p class="kg-hint">{sun}<span class="kg-hint-p">{hint}</span><span class="kg-hint-t">{hint_t}</span></p></div>'
+            '<div class="wrap kg-open-foot"><p class="kg-count">{count}</p>'
+            '<a class="th-down" href="#kg-wall"><span>Read the wall</span><i>{arrow}</i></a></div></div>'
+            '<div class="kg-wall" id="kg-wall"><div class="wrap">{years}{first}</div></div>'
+            '{write}</section><script src="/js/kurutu.js?v={ver}" defer></script>'
+        ).format(sample="1" if self.site.kurutu_sample else "", pills=pills,
+                 kicker=esc(p.get("wall_kicker") or "The guests’ wall"),
+                 title=carved(p.get("wall_title") or p["title"]), tag=esc(p.get("tagline") or ""),
+                 story=esc(p.get("wall_story") or ""), sun=ICON["sun"],
+                 hint=esc(p.get("wall_hint") or "Point anywhere: the sun brings the scratches out"),
+                 hint_t=esc(p.get("wall_hint_phone") or "Tilt your phone: the sun moves with it"),
+                 count=count, arrow=ICON["arrow"], years="".join(years), first=first, write=write, ver=self.site.ver)
+
+    def kurutu_banner(self):
+        """{{kurutu-banner}} (About's Guests' words), and on a destination page with "kurutu_banner: yes" under its Top
+        attractions (Sigiriya): a slim strip of the wall with the real Mirror Wall photo, one line about the Sigiri
+        kurutu gee and a button to /kurutu-gee/. Its words are in that page's banner_ lines. Nothing while the wall
+        page isn't built (a draft, on the live site), so the banner can't lead to a missing page."""
+        w = next((p for p in self.site.pages if p.get("layout") == "wall"), None)
+        if not w:
+            return ""
+        return ('<aside class="kgb" aria-label="{k}"><figure class="kgb-ph"><img src="{ph}" alt="{alt}" loading="lazy"></figure>'
+                '<div class="kgb-text"><p class="kgb-k">{k}</p><p class="kgb-line kg-cut">{line}</p></div>'
+                '<a class="btn gold kgb-go" href="{url}">{btn}</a></aside>').format(
+            k=esc(w.get("banner_kicker") or "Sigiri kurutu gee"),
+            ph=esc(w.get("banner_photo") or "/img/places/mirror-wall-graffiti-destinations.jpg"),
+            alt=esc(w.get("banner_photo_alt") or "Old verses scratched into the Mirror Wall at Sigiriya"),
+            line=esc(w.get("banner_text") or "For centuries, visitors to Sigiriya scratched little verses into its Mirror Wall. "
+                                              "Our guests carry on the habit, on a wall of our own."),
+            url=esc(w["url"]), btn=esc(w.get("banner_button") or "Read our wall"))
+
     def partners(self):
         logos = []
         for row in self.site.partners:
@@ -2619,6 +2814,8 @@ class Builder:
             "representatives": lambda: self.representatives(),
             "form": lambda: self.form(),
             "letter": lambda: self.letter(),
+            "kurutu-gee": lambda: self.kurutu_gee(),
+            "kurutu-banner": lambda: self.kurutu_banner(),
         }.get(kind, lambda: "<!-- unknown block %s -->" % esc(name))()
 
     # ---------------------------------------------------------- layout
@@ -2951,7 +3148,7 @@ class Builder:
             noindex='<meta name="robots" content="noindex">\n' if noindex else "", site=esc(s.get("site_name")), ogimg=esc(og_img),
             ver=self.site.ver, layout=layout, waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
             # pages that open on a full-screen photo get the see-through header (site.css "the header over a photo")
-            over=" over-photo" if body.lstrip().startswith('<section class="tour-hero') else "",
+            over=" over-photo" if body.lstrip().startswith(('<section class="tour-hero', '<section class="kg"')) else "",
             wa=esc(s.get("whatsapp")), phone=esc(s.get("phone")),
             nav=self.nav(url, layout), body=body, footer=self.footer(), arrive=ARRIVE_SCRIPT, hello=hello_script(),
             chat=self.chat_box() if own_chat else "",
@@ -2982,10 +3179,11 @@ class Builder:
         for p in self.site.pages:
             self.current = p
             body, sections = markdown(p["body"], self.shortcode)
-            body = wrap_band(body, sections)
+            if p.get("layout") != "wall":   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
+                body = wrap_band(body, sections)
             if p.get("layout") == "about":
                 body = self.about_open(p) + self.about_chapters(body)
-            elif p.get("layout") not in ("home", "plain"):
+            elif p.get("layout") not in ("home", "plain", "wall"):
                 photo = p.get("hero_image") or p.get("image")
                 # a full-screen photo first, except on pages without a photo (the legal pages). On /tours/ the first
                 # visit opens on the finder's own full-screen sentence instead, which hides this photo (site.css
@@ -3112,18 +3310,29 @@ class Builder:
             '<section class="tour-hero">'
             '<div class="th-bg" aria-hidden="true"><img src="{img}" alt="" fetchpriority="high"><i class="th-dim"></i></div>'
             '<div class="wrap th-top"><a class="th-back" href="{bu}">{arrow}{bn}</a></div>'
-            '<div class="wrap th-in">{tag}<h1 class="th-title">{title}</h1>{route}'
+            '<div class="wrap th-in">{draft}{tag}<h1 class="th-title">{title}</h1>{route}'
             '<p class="th-btns"><a class="btn gold" href="#enquire">Enquire about this tour{arrow}</a>'
             '<a class="btn ghost" href="{wa}" target="_blank" rel="noopener">{waicon}Ask on WhatsApp</a></p>{rate}</div>'
             '<div class="wrap"><div class="th-foot"><dl class="th-facts">{facts}</dl>'
             '<a class="th-down" href="{down}"><span>{dn}</span><i>{arrow}</i></a></div></div>'
             '</section>'
         ).format(img=esc(img), bu=back[0], bn=esc(back[1]), arrow=ICON["arrow"], title=esc(t["title"]),
+                 draft='<p class="th-draft">Draft · only on this computer</p>' if is_draft(t) else "",
                  tag=('<p class="th-tag">%s</p>' % esc(t["tagline"])) if t.get("tagline") else "",
                  route=('<p class="th-route">%s%s</p>' % (ICON["pin"], '<i aria-hidden="true">→</i>'.join(
                      "<span>%s</span>" % esc(s) for s in stops))) if stops else "",
                  wa=wa, waicon=ICON["whatsapp"], rate=rate, facts="".join(facts), down=down,
                  dn="Day by day" if down == "#itinerary" else "The tour")
+
+    def photo_credits(self, t):
+        """A tour's "photo_credits:", one line per photo taken from Wikimedia Commons: "what it shows | photographer |
+        licence | the photo's Commons page | the licence's page". Their licences (CC BY, CC BY-SA) ask for this line."""
+        rows = [(split_row(r) + [""] * 5)[:5] for r in (t.get("photo_credits") or []) if isinstance(r, str) and r.strip()]
+        if not rows:
+            return ""
+        link = lambda u, text: '<a href="%s" rel="noopener">%s</a>' % (esc(u), esc(text)) if u else esc(text)
+        return '<p class="photo-credits">Photos from Wikimedia Commons, some cropped: %s.</p>' % "; ".join(
+            "%s by %s, %s" % (link(page, what), esc(who), link(lic_url, lic)) for what, who, lic, page, lic_url in rows)
 
     def build_tours(self):
         if self.site.map:
@@ -3146,6 +3355,11 @@ class Builder:
             # the itinerary gets a band of its own between the intro (with the enquiry box) and the rest
             it = re.search(r"<h2>Itinerary</h2>(.*?)(?=<h2>|\Z)", body, flags=re.S)
             intro, days, rest = (body[:it.start()], self.day_by_day(it.group(1)), body[it.end():]) if it else (body, "", "")
+            # the credits for photos from elsewhere, small at the end of the last text on the page
+            if rest.strip():
+                rest += self.photo_credits(t)
+            else:
+                intro += self.photo_credits(t)
             html_ = (self.tour_hero(t, cats, "#itinerary" if days else "#overview")
                      + '<section class="band tour-open" id="overview"><div class="wrap to-grid"><div class="to-side">'
                        '<p class="kicker to-k">The trip</p>%s</div><article class="prose to-text">%s</article></div></section>'
@@ -3251,8 +3465,11 @@ class Builder:
                     '<p class="ci-kicker">Top attractions</p><h2>What to see in {name}</h2></div>'
                     '<div class="ds-nav"><button type="button" class="ds-prev" aria-label="Previous photos">{arrow}</button>'
                     '<button type="button" class="ds-next" aria-label="Next photos">{arrow}</button></div></div>'
-                    '<ol class="ds-list">{items}</ol><div class="ds-bar" aria-hidden="true"><i></i></div></div></section>'
-                ).format(name=name, arrow=ICON["arrow"], items="".join(
+                    '<ol class="ds-list">{items}</ol><div class="ds-bar" aria-hidden="true"><i></i></div>{wall}</div></section>'
+                ).format(name=name, arrow=ICON["arrow"],
+                         # (Sigiriya: the Kurutu gee banner under its Mirror Wall photo, see kurutu_banner)
+                         wall=self.kurutu_banner() if str(p.get("kurutu_banner", "")).lower() in ("yes", "true", "1") else "",
+                         items="".join(
                     '<li><figure><span class="ds-ph"><img src="{src}" alt="{cap}" loading="lazy"></span>'
                     '<figcaption><span class="ds-n">{n:02d}</span>{cap}</figcaption></figure></li>'.format(src=esc(s), cap=c, n=i + 1)
                     for i, (s, c) in enumerate(photos)))
@@ -3586,6 +3803,10 @@ def main():
             json.dump({"mode": "github", "repo": site.s.get("admin_repo", ""),
                        "branch": site.s.get("admin_branch", "main") or "main",
                        "inquiry_api": inquiry_api(site.s)}, f)
+    # the admin panel's Planner counts the gaps in the tour line-up with the tour finder's own data
+    os.makedirs(os.path.join(OUT, "data"), exist_ok=True)
+    with open(os.path.join(OUT, "data", "planner.json"), "w", encoding="utf-8") as f:
+        json.dump(b.planner_data(), f, ensure_ascii=False)
     print("Built %d pages, %d tours, %d posts, %d redirects -> %s" % (n, len(site.tours), len(site.posts), n_red, OUT))
     use_photo_copies(make_photo_copies())
     base = os.environ.get("SITE_BASE_PATH", "")

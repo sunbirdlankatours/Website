@@ -2528,7 +2528,34 @@
   const PL_STATUS = ['Idea', 'Writing', 'Ready', 'Live', 'Dropped'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const WX = { G: 'best weather', M: 'mixed', R: 'rainy' };
-  const LENGTHS = [['Day trip', 1, 1], ['About a week', 5, 8], ['10 days or so', 9, 13], ['Two weeks or more', 14, 99]];
+  // The gaps are counted the way the tour search (/tours/) counts: its moments, its five lengths and who's coming,
+  // each tour's moments and its weather along the route from the rain records. The build writes all of that to
+  // /data/planner.json (build.py planner_data), so the Planner always measures what the search really shows.
+  let finder = null;
+  async function loadFinder() {
+    if (finder) return finder;
+    const r = await fetch('/data/planner.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('The tour search data (data/planner.json) isn’t there yet. It appears after the next build of the site.');
+    finder = await r.json();
+    return finder;
+  }
+  // who's coming, the tour search's own rules (site.js rank): a tour suits a couple when it's romance, a family with
+  // kids when it's family fun, friends when it's adventure, parents when it's an easy 2 to 12 days; anyone, any tour
+  const WHO_ROWS = [
+    ['Couples', 'romance', t => t.words.includes('romance')],
+    ['Families with kids', 'family fun', t => t.words.includes('family fun')],
+    ['Friends', 'adventure', t => t.words.includes('adventure')],
+    ['With parents', 'easy, 2–12 days', t => !t.words.includes('adventure') && t.days > 1 && t.days <= 12],
+    ['Any traveller', 'every tour', () => true],
+  ];
+  const routeCode = cs => { const sc = cs.reduce((a, c) => a + (c === 'G' ? 2 : c === 'M' ? 1 : 0), 0) / cs.length; return sc >= 1.5 ? 'G' : sc >= 0.9 ? 'M' : 'R'; };
+  // a planned tour's weather month by month, from its places' rain records (as build.py route_code does for a tour)
+  const placesWx = slugs => {
+    const ps = finder ? finder.places.filter(p => (slugs || []).includes(p[1]) && p[2]) : [];
+    return ps.length ? MON.map((_, m) => routeCode(ps.map(p => p[2].charAt(m)))).join('') : '';
+  };
+  const bandOf = days => (finder ? finder.len.findIndex(([, lo, hi]) => days >= lo && days <= hi) : -1);
+  const lenHead = ([, lo, hi]) => (lo === hi ? lo + ' day' : hi > 90 ? lo + '+ days' : lo + '–' + hi + ' days');
   const plan = { items: null, filter: 'all' };
   const capWord = w => String(w || '').charAt(0).toUpperCase() + String(w || '').slice(1);
   const planTours = () => (plan.items || []).filter(it => it.kind === 'tour');
@@ -2541,42 +2568,17 @@
     return w.length ? w : ['beaches', 'safaris', 'family fun', 'history', 'romance', 'wellness', 'adventure'];
   };
 
-  // "Dec-Apr, Nov" -> month numbers, read the way build.py reads best_months and mixed_months
-  function monthsIn(spec) {
-    const out = new Set();
-    const num = x => MON.indexOf(x.charAt(0).toUpperCase() + x.slice(1, 3).toLowerCase());
-    String(spec || '').split(',').map(s => s.trim()).filter(Boolean).forEach(part => {
-      const [a, b] = part.split(/\s*[-–]\s*/).map(num);
-      if (a < 0) return;
-      if (b == null || b < 0) { out.add(a); return; }
-      for (let m = a; ; m = (m + 1) % 12) { out.add(m); if (m === b) break; }
-    });
-    return out;
-  }
-  const seasonOf = (best, mixed) => {
-    if (!best) return '';
-    const b = monthsIn(best), m = monthsIn(mixed);
-    return MON.map((_, i) => (b.has(i) ? 'G' : m.has(i) ? 'M' : 'R')).join('');
-  };
 
-  // the tours on the website, and the planned ones, in one shape for counting gaps
-  function siteTours() {
-    const wordOf = {};
-    categories().forEach(c => { if (c.word) wordOf[c.slug] = c.word; });
-    return filesIn('content/tours/').filter(f => f.path.endsWith('.md')).map(f => {
-      const m = docMeta(f.path);
-      const days = parseInt(m.duration, 10) || 0;
-      const themes = Array.isArray(m.themes) ? m.themes : m.themes ? [m.themes] : [];
-      return {
-        days, shortest: parseInt(m.shortest_days, 10) || days, longest: parseInt(m.longest_days, 10) || days,
-        words: themes.map(s => wordOf[s]).filter(Boolean), months: seasonOf(m.best_months, m.mixed_months),
-      };
-    });
-  }
-  function planShape(d) {
-    const days = +d.days || 0;
-    return { days, shortest: +d.shortest || days, longest: +d.longest || days, words: [d.main].concat(d.also || []).filter(Boolean), months: d.months || '' };
-  }
+  // the tours on the website (as of the last build), and the planned ones, in one shape for counting gaps
+  const siteTours = () => (finder ? finder.tours : []).map(t => ({ days: t.days, words: t.words || [], moments: t.moments || [], wx: t.wx || '' }));
+  // (ideas from before the Planner counted moments had a "main" kind and "also" kinds, and typed months)
+  const ideaWords = d => d.words || [d.main].concat(d.also || []).filter(Boolean);
+  const planShape = d => ({ days: +d.days || 0, words: ideaWords(d), moments: d.moments || [], wx: placesWx(d.places) || d.months || '' });
+  // the counts the gaps are made of
+  const anyMonth = (list, m) => list.filter(t => t.days > 1 && t.wx.charAt(m) === 'G').length;
+  const momentMonth = (list, k, m) => list.filter(t => t.days > 1 && t.moments.includes(k) && t.wx.charAt(m) === 'G').length;
+  const momentLen = (list, k, b) => list.filter(t => t.moments.includes(k) && bandOf(t.days) === b).length;
+  const whoLen = (list, w, b) => list.filter(t => WHO_ROWS[w][2](t) && bandOf(t.days) === b).length;
 
   async function loadPlanner() {
     plan.items = (await inqApi('GET', '/api/planner')).items;
@@ -2636,6 +2638,44 @@
     return box;
   }
 
+  // chips to pick several of [value, label]
+  function pickChips(options, sel, onChange) {
+    sel = (sel || []).slice();
+    const box = h('div.chips');
+    const draw = () => box.replaceChildren(...options.map(([v, label]) => {
+      const on = sel.includes(v);
+      return h('button.chip' + (on ? '.on' : ''), { type: 'button', onclick: () => { sel = on ? sel.filter(x => x !== v) : sel.concat([v]); onChange(sel.slice()); draw(); } }, label);
+    }));
+    draw();
+    return box;
+  }
+
+  // the tour-search answers a planned tour would give a first tour to (or a second choice), against the site's
+  // tours and the other planned ones
+  function fixesOf(d, others) {
+    const t = planShape(d), b = bandOf(t.days), F = finder, out = [], second = [];
+    const chip = k => (F.moments.find(x => x[0] === k) || [k, k])[1];
+    const monthsOf = test => MON.filter((_, m) => t.days > 1 && t.wx.charAt(m) === 'G' && test(m));
+    const say = ms => (ms.length > 5 ? ms.slice(0, 4).join(', ') + ' and ' + (ms.length - 4) + ' more months' : ms.join(', '));
+    if (b >= 0 && !others.some(o => bandOf(o.days) === b)) out.push('The first tour of ' + F.len[b][0]);
+    const anyM = monthsOf(m => anyMonth(others, m) === 0);
+    if (anyM.length) out.push('A sunny tour in ' + say(anyM));
+    t.moments.forEach(k => {
+      if (b >= 0) {
+        const n = momentLen(others, k, b);
+        if (n === 0) out.push(chip(k) + ' · ' + F.len[b][0]); else if (n === 1) second.push(chip(k) + ' · ' + F.len[b][0]);
+      }
+      const none = monthsOf(m => momentMonth(others, k, m) === 0);
+      if (none.length) out.push(chip(k) + ' in ' + say(none));
+    });
+    WHO_ROWS.forEach(([name, , fits], w) => {
+      if (b < 0 || !fits(t) || w === WHO_ROWS.length - 1) return;
+      const n = whoLen(others, w, b);
+      if (n === 0) out.push(name + ' · ' + F.len[b][0]); else if (n === 1) second.push(name + ' · ' + F.len[b][0]);
+    });
+    return { out, second };
+  }
+
   const planPill = s => h('span.pl-pill.' + slugify(s || 'Idea'), s || 'Idea');
 
   function planTabs(on) {
@@ -2656,6 +2696,7 @@
         return blank(planBlocked(e));
       }
     }
+    if (!finder) { try { await loadFinder(); } catch (e) { if (tab === 'gaps' || tab === 'tour') return blank(h('div.note', h('b', 'The gaps can’t be counted yet. '), e.message)); } }
     if (tab === 'tour' && id === 'new') { viewPlanList(); return newPlanTour(); }
     if (tab === 'tour') return viewPlanTour(Number(id));
     if (tab === 'gaps') return viewGaps();
@@ -2681,12 +2722,13 @@
       }
       list.replaceChildren(...rows.map(it => {
         const d = it.data;
-        const range = +d.shortest && +d.longest && (+d.shortest !== +d.days || +d.longest !== +d.days) ? ' (' + d.shortest + '–' + d.longest + ')' : '';
+        const chips = finder ? (d.moments || []).map(k => (finder.moments.find(x => x[0] === k) || [k, k])[1]) : [];
+        const mo = chips.length > 2 ? chips.slice(0, 2).join(', ') + ' +' + (chips.length - 2) : chips.join(', ');
         return h('a.doc-row.pl-row', { href: '#/planner/tour/' + it.id },
           h('span.pl-pri.p' + (d.priority || 0), { title: d.priority ? 'Priority ' + d.priority : 'No priority yet' }, d.priority || '–'),
           h('div.dr-text', h('b', d.tour_name || d.name || 'Untitled idea'),
-            h('small', [d.tour_name && d.name !== d.tour_name ? d.name : '', capWord(d.main), d.days ? plural(+d.days, 'day') + range : ''].filter(Boolean).join(' · '))),
-          monthStrip(d.months),
+            h('small', [d.tour_name && d.name !== d.tour_name ? d.name : '', mo, d.days ? plural(+d.days, 'day') : ''].filter(Boolean).join(' · '))),
+          monthStrip(planShape(d).wx),
           planPill(d.status));
       }));
     };
@@ -2714,13 +2756,12 @@
     let it = planTours().find(x => x.id === id);
     if (!it) return notFound();
     let d = JSON.parse(JSON.stringify(it.data));
+    if (!d.words && (d.main || d.also)) d.words = ideaWords(d);   // (an idea from before: its kinds, in one list)
     let orig = JSON.stringify(d);
     const set = (k, v) => { d[k] = v; changedSoon(); };
     const words = tripWords();
     const txt = (k, opts) => textInput(d[k], v => set(k, v), opts);
     const area = (k, rows, placeholder) => txt(k, { multiline: true, rows: rows || 2, placeholder });
-    const num = k => textInput(d[k], v => set(k, v.trim() === '' ? '' : Math.max(0, Math.round(+v) || 0)), { type: 'number' });
-    const lab = (label, control) => h('label.pl-num', h('span', label), control);
     const head = h('p.lead');
     const drawHead = () => head.replaceChildren([it.data.slot, it.updated_by ? 'Last changed by ' + it.updated_by + (it.updated ? ' · ' + whenText(it.updated) : '') : '']
       .filter(Boolean).join(' · '));
@@ -2768,26 +2809,36 @@
       } catch (e) { toast(e.message, { bad: true }); }
     };
 
+    const F = finder;
+    const wxBox = h('div'), fixBox = h('div');
+    const redraw = () => {
+      if (!F) return;
+      const wx = placesWx(d.places);
+      wxBox.replaceChildren(wx ? monthStrip(wx) : h('p.muted.small', 'Pick its places first.'), wx ? h('p.muted.small', wxKey()) : '');
+      const others = siteTours().concat(planTours().filter(x => x.id !== it.id && counted(x.data)).map(x => planShape(x.data)));
+      const f = fixesOf(d, others);
+      fixBox.replaceChildren(
+        f.out.length ? h('div.chips.pl-fix', f.out.map(x => h('span.chip.on', x))) : h('p.muted.small', +d.days ? 'Nothing new yet: every answer it covers already has a tour.' : 'Give it its days, moments and places.'),
+        f.second.length ? h('p.muted.small', 'A second choice for: ' + f.second.join('; ') + '.') : '');
+    };
+    redraw();
     const title = h('h1', d.tour_name || d.name || 'Untitled idea');
     drawHead();
     main.replaceChildren(h('div.page',
       h('header.page-head', h('div', h('p.kicker', h('a', { href: '#/planner' }, 'Planner')), title, head)),
       h('section.card', h('div.card-head', h('h2', 'What the tour should be'),
-        h('p.card-help', 'Worked out from what travellers search for and the site’s own weather. Change anything the team knows better.')),
+        h('p.card-help', 'Described the way the tour search matches tours. The weather and the answers it fixes work themselves out.')),
       h('div.fields',
         field('Working name', 'A placeholder until the tour has its real name.', txt('name')),
         field('Priority', '1 = make it first.', segInput([[1, '1'], [2, '2'], [3, '3']], d.priority, v => set('priority', v))),
-        field('Main kind', 'The one kind of trip this tour is mainly about.', selectInput(words.map(w => [w, capWord(w)]), d.main || '', v => set('main', v))),
-        field('Also has', 'One or two more kinds.', wordChips(d.also, words, v => set('also', v))),
-        field('Length', 'Days it’s planned for, and the shortest and longest the team could make it. Travellers asking for “about a week” see it if the range reaches 5–8 days.',
-          h('div.pl-len', lab('Days', num('days')), lab('Shortest', num('shortest')), lab('Longest', num('longest'))), true),
-        field('Weather by month', 'Click a month to change it. Planned from the weather of the areas it would visit: update it once the route is written.',
-          h('div', monthStrip(d.months, v => set('months', v)), h('p.muted.small', wxKey())), true),
-        field('Areas with good weather then', null, area('areas')),
-        field('Good for', 'Couples, families with kids (from what age), solo, friends.', txt('good_for')),
+        F ? field('Moments it will have', 'What travellers pick in the tour search: “we’d love ___”.', pickChips(F.moments, d.moments, v => { set('moments', v); redraw(); }), true) : null,
+        F ? field('Places it stops at', 'Its overnight places. The weather comes from their rain records.', pickChips(F.places.map(p => [p[1], p[0]]), d.places, v => { set('places', v); redraw(); }), true) : null,
+        field('Days', 'How long it is planned for. The tour search goes by this one number.', h('div.pl-num', textInput(d.days, v => { set('days', v.trim() === '' ? '' : Math.max(1, Math.round(+v) || 1)); redraw(); }, { type: 'number' }))),
+        field('Kinds of trip', 'Romance counts it for couples, family fun for families with kids, adventure for friends.', wordChips(ideaWords(d), words, v => { set('words', v); redraw(); })),
+        F ? field('Weather along the route', 'Worked out from the places, month by month.', wxBox, true) : null,
+        F ? field('Tour search answers it fixes', 'Worked out against the tours on the site and the other planned ones.', fixBox, true) : null,
         field('Why we need it', null, area('why', 3), true),
         field('What people search for', null, area('search')),
-        field('Tour search answers it fixes', 'The answers that have nothing good to show without it.', txt('fixes')),
         field('Notes for the team', null, area('notes'), true))),
       h('section.card.pl-team', h('div.card-head', h('h2', 'The team fills in'),
         h('p.card-help', 'Written by the team, by hand. When it’s ready, it becomes a real tour under Tours.')),
@@ -2807,48 +2858,53 @@
     setEditor(ed);
   }
 
+  // one table of gaps: each square counts the tours (with the planned ones) that answer that row and column; a blue
+  // ring where the planned tours lift a square out of the red or the grey (hover for before and after)
+  function gapTable(cols, rows, now, after) {
+    return h('div.gap-scroll', h('table.gap-grid.gaps',
+      h('thead', h('tr', h('th', ''), cols.map(([top, small]) => h('th', top, small ? h('small', small) : null)))),
+      h('tbody', rows.map(([label, small, count]) => h('tr' + (small === 'all' ? '.gap-all' : ''),
+        h('th', label, small && small !== 'all' ? h('small', small) : null),
+        cols.map((_, i) => {
+          const a = count(after, i), n = count(now, i);
+          return h('td.z' + Math.min(a, 2) + (a > n && n < 2 ? '.lift' : ''), { title: a > n ? 'Now ' + n + ', with the planned tours ' + a : '' }, String(a));
+        }))))));
+  }
+
   async function viewGaps() {
     loading('Working out the gaps…');
-    await S.ready;
-    const site = siteTours();
-    const planned = planTours().filter(it => counted(it.data)).map(it => planShape(it.data));
-    const after = site.concat(planned);
-    const words = tripWords();
-    const count = (list, w, lo, hi) => list.filter(t => t.shortest > 0 && t.words.includes(w) && t.shortest <= hi && t.longest >= lo).length;
-    const span = l => (l[1] === l[2] ? '1 day' : l[2] > 90 ? l[1] + '+ days' : l[1] + '–' + l[2] + ' days');
-    const grid = (name, list) => h('div.gap-box', h('h3', name), h('div.gap-scroll', h('table.gap-grid',
-      h('thead', h('tr', h('th', ''), LENGTHS.map(l => h('th', l[0], h('small', span(l)))))),
-      h('tbody', words.map(w => h('tr', h('th', capWord(w)), LENGTHS.map(l => {
-        const n = count(list, w, l[1], l[2]);
-        return h('td.z' + Math.min(n, 2), String(n));
-      })))))));
-    const best = list => MON.map((_, m) => list.filter(t => t.days > 1 && t.months.charAt(m) === 'G').length);
-    const mrow = (name, list) => h('tr', h('th', name), best(list).map(n => h('td.z' + (n === 0 ? 0 : n < 3 ? 1 : 2), String(n))));
-    planPage('gaps', 'Where the tour search has nothing good to show. Red = no tour at all, sand = only one, green = a real choice.',
-      !S.files.length ? h('div.note', 'The website’s files could not be read, so the tours on the site aren’t counted.') : null,
-      h('section.card', h('div.card-head', h('h2', 'Kind of trip and length'),
-        h('p.card-help', 'A tour counts for every kind it has, and for each length its shortest to longest days reach into. “After” adds the planned tours that aren’t live or dropped yet. Fill in “Shortest it can be” and “Longest it can be” on a tour under Tours and it counts for more lengths.')),
-      h('div.gap-pair', grid('Now: tours on the site', site), grid('After: with the planned tours', after))),
-      h('section.card', h('div.card-head', h('h2', 'Month by month'),
-        h('p.card-help', 'Longer tours (2 days or more) at their best weather in each month. Red = none, sand = one or two, green = three or more.')),
-      h('div.gap-scroll', h('table.gap-grid.months',
-        h('thead', h('tr', h('th', ''), MON.map(m => h('th', m)))),
-        h('tbody', mrow('Now', site), mrow('After', after))))));
+    const F = finder;
+    const now = siteTours();
+    const after = now.concat(planTours().filter(it => counted(it.data)).map(it => planShape(it.data)));
+    const nPlanned = after.length - now.length;
+    const months = MON.map(m => [m]);
+    const lens = F.len.map(l => [lenHead(l), l[0]]);
+    const card = (title, help, body) => h('section.card', h('div.card-head', h('h2', title), h('p.card-help', help)), body);
+    planPage('gaps', 'Where the tour search has nothing good to show, counted the way it counts. Red = no tour, sand = only one, green = a real choice' +
+      (nPlanned ? '; a blue ring = one of the ' + plural(nPlanned, 'planned tour') + ' fills it.' : '.') +
+      ' The tours on the site as of its last build' + (F.built ? ' (' + F.built + ')' : '') + '.',
+      card('Moments, month by month', 'Tours of 2 days or more that have the moment and are sunny along their route that month (from the rain records, as the search shows them).',
+        gapTable(months, [['Any tour', 'all', (l, m) => anyMonth(l, m)]].concat(F.moments.map(([k, chip]) => [chip, '', (l, m) => momentMonth(l, k, m)])), now, after)),
+      card('Moments and length', 'The search’s five lengths. A tour counts for the length its days fall in.',
+        gapTable(lens, F.moments.map(([k, chip]) => [chip, '', (l, i) => momentLen(l, k, i)]), now, after)),
+      card('Who’s coming and length', 'The search’s own rules for who a tour suits, from its kinds of trip.',
+        gapTable(lens, WHO_ROWS.map(([name, why], w) => [name, why, (l, i) => whoLen(l, w, i)]), now, after)));
   }
 
   async function viewReference() {
     loading();
     await S.ready;
+    try { await loadFinder(); } catch (e) { /* the weather table says it's missing */ }
     const bt = filesIn('content/pages/').map(f => f.path).find(p => /^weather_regions:/m.test(textOf(p)));
     const m = bt ? docMeta(bt) : {};
-    const regions = (Array.isArray(m.weather_regions) ? m.weather_regions : []).map(r => r.split('|').map(s => s.trim()));
     const events = Array.isArray(m.weather_events) ? m.weather_events : [];
+    const regions = finder ? finder.regions : [];
     const weather = regions.length
       ? h('div.gap-scroll', h('table.gap-grid.wx',
         h('thead', h('tr', h('th', ''), MON.map(x => h('th', x)))),
-        h('tbody', regions.map(([name, places, b, mx]) => h('tr', h('th', name, places ? h('small', places) : null),
-          seasonOf(b, mx).split('').map((c, i) => h('td.wx-' + c, { title: MON[i] + ': ' + WX[c] }, c)))))))
-      : h('p.muted', 'The weather areas could not be read from the Best time to visit page.');
+        h('tbody', regions.map(([name, places, code]) => h('tr', h('th', name, places ? h('small', places) : null),
+          String(code).split('').map((c, i) => h('td.wx-' + c, { title: MON[i] + ': ' + WX[c] }, c)))))))
+      : h('p.muted', 'The weather areas aren’t there yet: they come with the next build of the site.');
 
     const notesBox = h('div');
     const drawNotes = () => notesBox.replaceChildren(...planNotes().map(noteCard),
@@ -2893,19 +2949,19 @@
     drawNotes();
 
     const GUIDE = [
-      ['Main kind', 'ONE of the trip words. What the tour is mainly about.'],
-      ['Shortest / longest days', 'How short or long the team could make it, so the search can honestly say “fits your week”.'],
-      ['Weather by month', 'From the places on the route: best, mixed or rainy each month.'],
-      ['Good for', 'Couples, families with kids (and the youngest age), solo, friends.'],
+      ['Moments', 'What travellers pick in the tour search (“we’d love ___”). A tour has one when a day stops at its places or its page names it.'],
+      ['Places', 'The overnight places. They give the weather along the route, month by month.'],
+      ['Days', 'One number. The search sorts by length from it: 1, 2–6, 7–8, 9–13, 14+ days.'],
+      ['Kinds of trip', 'Romance = couples, family fun = families with kids, adventure = friends; an easy 2–12 days suits parents.'],
       ['Route', 'The overnight place for each day, written by the team.'],
       ['Day trips', 'Where you pick up from, and how many hours.'],
       ['3 highlights', 'Three short lines in your words: the reasons a tour fits.'],
       ['Summary', 'One full sentence, under 25 words.'],
       ['Photo', 'One wide photo, at least 1600 px across.'],
     ];
-    planPage('reference', 'Where the planned months and priorities come from.',
+    planPage('reference', 'What the Planner counts with: the weather, and what each tour needs.',
       h('section.card', h('div.card-head', h('h2', 'Weather by month'),
-        h('p.card-help', 'From the Best time to visit page. Change it there and it changes here too.')), weather,
+        h('p.card-help', 'From 20 years of rain records, as the site shows it (the build works it out).')), weather,
       events.length ? h('details.pl-events', h('summary', 'What’s on each month'), h('dl', events.map((e, i) => [h('dt', MON[i]), h('dd', e)]))) : null),
       h('section.card', h('div.card-head', h('h2', 'What each tour needs'),
         h('p.card-help', 'So the tour search can match it well.')),

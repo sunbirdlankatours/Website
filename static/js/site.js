@@ -61,6 +61,7 @@
       }
     };
   })();
+  window.SBPath = path;   // for page scripts of their own (js/kurutu.js: the writing cover is a point on the path too)
 
   // ---- photos fade in as they arrive instead of popping in. Only photos still on their way when the page starts
   // get this: lazy ones and those waiting for a data-src (menu sheets, slides). A photo that is already there shows

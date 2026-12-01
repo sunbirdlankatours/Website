@@ -543,6 +543,9 @@ svg.brand { overflow: visible; }   /* logos that reach the edge of their box (Fa
 .th-back:hover { background: #fff; color: #1f3a4a; }
 .th-in { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-top: 36px; padding-bottom: 44px; text-align: center; }
 .th-tag { max-width: 40rem; margin: 0 0 .5em; font: italic 400 clamp(1.2rem, 2vw, 1.7rem)/1.3 var(--serif); color: rgba(255, 255, 255, .92); text-shadow: 0 1px 16px rgba(0, 0, 0, .35); }
+.th-draft { display: inline-block; margin: 0 0 1em; padding: .45em 1.1em; border-radius: 999px; background: #f5c542; color: #163846; font: 600 .74rem/1.2 var(--body); letter-spacing: .22em; text-transform: uppercase; }   /* a draft tour (build.py is_draft): never on the live site */
+.photo-credits { margin: 2.4em 0 0; font-size: .78rem; line-height: 1.6; color: var(--muted); }   /* tour pages: credits for photos from Wikimedia Commons (build.py photo_credits) */
+.photo-credits a { color: inherit; }
 .th-title { max-width: 16ch; margin: 0 0 .34em; color: #fff; font: 400 clamp(3rem, min(8.2vw, 13vh), 7.4rem)/.94 var(--serif);
   letter-spacing: -.025em; text-wrap: balance; text-shadow: 0 2px 40px rgba(0, 0, 0, .3); }
 .th-route { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; max-width: 52rem; margin: 0 0 32px;
@@ -2267,6 +2270,8 @@ html.lt-lock .tour-back, body.nav-open .tour-back, html.cb-lock .tour-back { dis
 .tf-top { display: none; max-width: 1240px; margin: 0; }
 .tf-intro .tf-top { display: block; }
 .tf-say { margin: 0 0 30px; font: 400 clamp(2.1rem, 3.6vw, 3.6rem)/1.56 var(--serif); color: #1f3a4a; }
+.tf-nb { white-space: nowrap; }   /* an answer and the comma or full stop after it stay on one line (build.py tour_finder) */
+.tf-nb > .tf-b { white-space: normal; }   /* (the answer itself still wraps: the moments between their pills) */
 /* each answer is a pill in the sentence (the same shape as the planner's fields, which it flies into on "Show my
    tours"); an answer still to come is a dashed outline, and the one being asked glows. A blank flows with the
    sentence like a word: a long answer wraps onto the next line, each line a pill of its own (box-decoration-break). */
@@ -3720,4 +3725,200 @@ html.lt-lock .cb, body.nav-open .cb, html.ma-open .cb { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .cb-card, .cb-open, .cb-open::before, .cb-label, .cb-sun svg, .cb-ping, .cb-x, .cb-send, .cb-send svg { transition: none; }
   .cb-msg.new, .cb-note, .cb.news .cb-ping, .cb-typing i, .cb.nudge .cb-i-chat { animation: none; }
+}
+
+/* ---------- Kurutu gee, the guests' wall (/kurutu-gee/: build.py kurutu_gee, js/kurutu.js). Like the Mirror Wall
+   at Sigiriya: glazed plaster (drawn by kurutu.js; the background here is what shows without WebGL) and the guests'
+   lines carved into it. A carved word (.kg-cut) is pale lime where the glaze is scratched through, with a dark lip
+   on the side towards the sun and a bright one on the other side. kurutu.js sets the sun's direction (--lx, --ly)
+   and how near it is (--g, 0 to 1) on each word, so the scratches catch the light as it passes. --d is the depth. */
+/* (the writing cover is moved to the end of the page by kurutu.js, so it can cover the header: it needs the same colours) */
+.kg, .kg-pen, .kgb { --lime: 243, 229, 201; --umber: 38, 18, 6;
+  --kg-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .16 0 0 0 0 .08 0 0 0 0 .02 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --kg-scratch: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.5 0 0 0 .22'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.kg {
+  position: relative; isolation: isolate; margin-top: calc(var(--hh) * -1); overflow-x: clip; color: rgba(var(--lime), .9);
+  background: var(--kg-grain), radial-gradient(120% 60% at 30% 0%, #9c5c2b, #7a4219 55%, #5c2f12); }
+/* on the wall the header turns to dark glass when the page scrolls, not the sky-blue bar of the photo pages */
+.layout-wall .site-header.scrolled::before { background-color: rgba(44, 22, 8, .78); }
+.kg-sky { position: sticky; top: 0; z-index: -1; height: 100vh; height: 100lvh; margin-bottom: -100vh; margin-bottom: -100lvh; pointer-events: none; }
+.kg-gl { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s ease; }
+.kg-gl-on .kg-gl { opacity: 1; }
+.kg-nogl .kg-gl { display: none; }
+.kg-nogl .kg-sky { background: radial-gradient(circle 460px at var(--sx, 30%) var(--sy, 30%), rgba(255, 196, 120, calc(var(--ss, 1) * .32)), transparent 70%); }
+
+.kg-cut { --lx: -.6; --ly: -.7; --g: 0; --d: 1.2px;
+  color: rgb(var(--lime));
+  color: rgb(calc(224 + var(--g) * 31) calc(204 + var(--g) * 42) calc(168 + var(--g) * 64));
+  text-shadow:
+    calc(var(--lx) * var(--d)) calc(var(--ly) * var(--d)) 0 rgba(var(--umber), calc(.6 + var(--g) * .3)),
+    calc(var(--lx) * var(--d) * -1) calc(var(--ly) * var(--d) * -1) 0 rgba(255, 240, 212, calc(.08 + var(--g) * .5)),
+    0 0 calc(2px + var(--g) * 12px) rgba(var(--umber), calc(var(--g) * var(--halo, .4))); }   /* a soft shade round lit words keeps them readable in the sun */
+/* the bigger carving is rough at the edges, like a nail in lime plaster */
+:is(.kg-title, .kg-yr, .kg-h) .kg-cut { display: inline-block; -webkit-mask: var(--kg-scratch) 0 0 / 140px 140px; mask: var(--kg-scratch) 0 0 / 140px 140px; }
+.kg-verse { -webkit-mask: var(--kg-scratch) 0 0 / 140px 140px; mask: var(--kg-scratch) 0 0 / 140px 140px; }
+.kg-k { margin: 0 0 1.2em; font: 600 .74rem/1.4 var(--body); letter-spacing: .22em; text-transform: uppercase; color: rgba(var(--lime), .8); }
+
+/* the opening: the name carved big in the middle of the wall */
+.kg-open { position: relative; display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; padding-top: var(--hh); }
+.kg-open-in { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-block: 32px 20px; text-align: center; }
+.kg-open-in .th-draft { margin: 0 0 1.4em; }
+.kg-open-in .th-draft + .th-draft { margin-top: -.8em; }
+.kg-title { margin: 0; font-size: clamp(4.6rem, 15vw, 13.5rem); line-height: .92; letter-spacing: -.02em; color: inherit; }
+.kg-title .kg-cut { --d: clamp(1.6px, .2vw + 1px, 3px); padding: 0 .04em; }
+.kg-tag { margin: .55em 0 0; font: italic 400 clamp(1.4rem, 2.4vw, 2rem)/1.2 var(--serif); color: rgba(var(--lime), .9); }
+.kg-story { max-width: 36rem; margin: 1.3em auto 0; font-size: 1.02rem; line-height: 1.7; color: rgba(var(--lime), .82); }
+.kg-hint { display: inline-flex; align-items: center; gap: .65em; margin: 2.2em 0 0; padding: .6em 1.15em; border-radius: 99px;
+  background: rgba(var(--umber), .3); box-shadow: inset 0 0 0 1px rgba(var(--lime), .16); font: 500 .8rem/1.3 var(--body); color: rgba(var(--lime), .88); }
+.kg-hint svg { width: 18px; height: 18px; color: var(--brand-yellow); animation: kg-spin 24s linear infinite; }
+.kg-hint-t { display: none; }
+@media (pointer: coarse) { .kg-hint-p { display: none; } .kg-hint-t { display: inline; } }
+@keyframes kg-spin { to { transform: rotate(360deg); } }
+.kg-open-foot { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 32px; }
+.kg-count { margin: 0; font: 500 .85rem/1.3 var(--body); color: rgba(var(--lime), .78); }
+.kg-count strong { margin-right: .2em; font: 400 1.7rem/1 var(--serif); color: rgb(var(--lime)); }
+
+/* the wall: newest first, a big faint year where the year changes, each line a little crooked */
+.kg-wall { position: relative; padding: clamp(40px, 8vh, 90px) 0 20px; }
+.kg-year { position: relative; margin-bottom: clamp(90px, 14vh, 160px); opacity: var(--fade, 1); }
+.kg-yr { margin: 0 0 clamp(36px, 6vh, 70px); font-size: clamp(5rem, 12vw, 11rem); line-height: .8; letter-spacing: -.03em; text-align: center; color: inherit; opacity: .4; transition: opacity .9s ease; }
+.kg-yr .kg-cut { --d: clamp(1.6px, .2vw + 1px, 3px); }
+.kg-yr.kg-wait { opacity: 0; }
+/* on a computer the lines are scattered over 12 columns, each where its own words put it (build.py: --c start,
+   --s width), a little lower or higher (--mt, --dy) and a little crooked (--r) */
+.kg-lines { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; gap: clamp(56px, 9vh, 104px) clamp(24px, 3vw, 48px);
+  margin: 0; padding: 0; list-style: none; }
+.kg-line { grid-column: var(--c, 1) / span var(--s, 5); margin: var(--mt, 0px) 0 0; transform: translate(var(--dx, 0rem), var(--dy, 0px)) rotate(var(--r, 0deg)); }
+.kg-line.kg-wait { opacity: 0; }
+@media (max-width: 1100px) and (min-width: 761px) { .kg-line { grid-column: auto / span 6; } }
+.kg-verse { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; quotes: none; font: italic 400 clamp(1.75rem, 2.4vw, 2.35rem)/1.14 var(--serif); }
+.kg-s .kg-verse { font-size: clamp(2.05rem, 3vw, 2.9rem); line-height: 1.08; }
+.kg-l .kg-verse { font-size: clamp(1.5rem, 1.9vw, 1.85rem); line-height: 1.22; }
+.kg-sign { --d: .8px; --halo: .75; display: flex; flex-direction: column; gap: .25em; margin: 1.1em 0 0; font: 600 .72rem/1.45 var(--body); letter-spacing: .2em; text-transform: uppercase; }
+.kg-sign span + span { font-size: .8rem; font-weight: 500; letter-spacing: .06em; text-transform: none; }
+.kg-sign a { color: inherit; text-decoration: underline; text-decoration-color: rgba(var(--lime), .4); text-underline-offset: 3px; }
+.kg-sign a:hover { color: inherit; text-decoration-color: currentColor; }
+.kg-en { margin-top: .9em; }
+.kg-en summary { display: inline-flex; align-items: center; padding: .55em .95em; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(var(--lime), .35);
+  font: 600 .7rem/1 var(--body); letter-spacing: .2em; text-transform: uppercase; color: rgba(var(--lime), .88); cursor: pointer; list-style: none; transition: background .2s; }
+.kg-en summary::-webkit-details-marker { display: none; }
+.kg-en summary:hover, .kg-en[open] summary { background: rgba(var(--lime), .14); }
+.kg-en summary:focus-visible { outline: 2px solid var(--brand-yellow); outline-offset: 2px; }
+.kg-en p { margin: .7em 0 0; font: italic 400 1.2rem/1.4 var(--serif); color: rgba(var(--lime), .9); }
+.kg-empty { margin: 0; padding: 12vh 0; font: italic 400 clamp(1.8rem, 3vw, 2.6rem)/1.2 var(--serif); text-align: center; }
+
+/* a line scratches itself in, word by word, the first time it is seen (kurutu.js) */
+.kg-scr .kg-w { display: inline-block; animation: kg-scr .6s cubic-bezier(.3, .7, .3, 1) backwards; animation-delay: calc(var(--i) * var(--step, 60ms)); }
+.kg-scr :is(.kg-sign, .kg-en, .kg-gist) { animation: kg-rise .7s ease backwards; animation-delay: calc(var(--n, 0) * var(--step, 60ms) + .2s); }
+@keyframes kg-scr { from { clip-path: inset(-30% 100% -30% -12%); filter: brightness(1.9); } to { clip-path: inset(-30% -12% -30% -12%); filter: none; } }
+@keyframes kg-rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* the first lines: the ancient verse from Sigiriya, at the end of the wall */
+.kg-first { max-width: 42rem; margin: clamp(30px, 6vh, 80px) auto 0; text-align: center; transition: opacity .9s ease; }
+.kg-first.kg-wait { opacity: 0; }
+.kg-first .kg-verse { font-style: normal; font-size: clamp(1.7rem, 2.8vw, 2.4rem); line-height: 1.4; }
+.kg-first .kg-sign { align-items: center; }
+.kg-gist { max-width: 34rem; margin: 1em auto 0; font: italic 400 1.3rem/1.4 var(--serif); color: rgba(var(--lime), .88); }
+.kg-slot { padding: 26px 28px; border: 1px dashed rgba(var(--lime), .45); border-radius: 14px; color: rgba(var(--lime), .82); font-size: .92rem; }
+.kg-slot p:last-child { margin: 0; }
+
+/* "Leave your line" */
+.kg-write { position: relative; padding: clamp(80px, 15vh, 160px) 0 clamp(90px, 17vh, 180px); text-align: center; }
+.kg-h { margin: 0; font-size: clamp(3.2rem, 7vw, 6.4rem); line-height: 1; color: inherit; }
+.kg-h .kg-cut { --d: 2px; padding: 0 .03em; }
+.kg-p { max-width: 34rem; margin: 1.2em auto 0; color: rgba(var(--lime), .84); }
+.kg-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 2.2em 0 0; }
+
+/* the guest's own line, just carved */
+.kg-glow { animation: kg-glow 2.6s ease; }
+@keyframes kg-glow { 30% { filter: drop-shadow(0 0 24px rgba(255, 206, 130, .6)) brightness(1.12); } }
+.kg-mine { display: inline-block; margin: 1em 0 0; padding: .45em .95em; border-radius: 99px; background: rgba(var(--umber), .38);
+  font: 500 .78rem/1.35 var(--body); color: rgba(var(--lime), .92); }
+
+/* the writing cover: a white card like the trip letter's, over the blurred wall. The guest's line is in the serif
+   italics of the guests' quotes; "Scratch it" writes it in again letter by letter, with a little plaster dust */
+html.kg-lock { overflow: hidden; }
+.kg-pen { position: fixed; inset: 0; z-index: 290; display: grid; place-items: center; padding: 20px; overflow-y: auto; overscroll-behavior: contain; color: #1f3a4a; }
+.kg-pen[hidden] { display: none; }
+.kg-pen-veil { position: fixed; inset: 0; background: rgba(30, 14, 4, .5); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); opacity: 0; transition: opacity .45s ease; }
+.kg-pen.on .kg-pen-veil { opacity: 1; }
+.kg-pen-in { position: relative; width: min(760px, 100%); padding: clamp(26px, 4vw, 44px); border-radius: 22px; background: #fff;
+  box-shadow: 0 40px 120px rgba(0, 0, 0, .35); opacity: 0; transform: translateY(26px) scale(.97); transition: opacity .45s ease, transform .6s var(--glide); }
+.kg-pen.on .kg-pen-in { opacity: 1; transform: none; }
+.kg-pen.kg-away .kg-pen-in { opacity: 0; transform: translateY(-18%) scale(.42); transition: opacity .55s ease .1s, transform .7s cubic-bezier(.6, 0, .3, 1); }
+.kg-pen.kg-away .kg-pen-veil { opacity: 0; transition-duration: .7s; }
+.kg-pen .kg-k { margin: 0 0 1.1em; color: var(--blue); }
+.kg-pen :focus-visible { outline: 2px solid var(--brand-sky); outline-offset: 3px; }
+.kg-x { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%;
+  background: #eef4f7; color: #1f3a4a; cursor: pointer; transition: background .2s, color .2s; }
+.kg-x:hover { background: var(--brand-blue); color: #fff; }
+.kg-x svg { width: 20px; height: 20px; }
+.kg-slab { position: relative; padding: 16px 18px 14px; border: 1px solid #d5e2ea; border-radius: 14px; background: #f6f9fb; transition: background .2s, border-color .2s; }
+.kg-slab:focus-within { border-color: var(--brand-sky); background: #fff; box-shadow: 0 0 0 1px var(--brand-sky); }
+.kg-ta, .kg-carve { display: block; width: 100%; min-height: 3.6em; margin: 0; padding: 0; border: 0; background: none; resize: none; overflow: hidden;
+  font: italic 400 clamp(1.6rem, 3.4vw, 2.3rem)/1.2 var(--serif); color: #1f3a4a; white-space: pre-wrap; overflow-wrap: break-word; }
+.kg-pen .kg-ta { caret-color: var(--brand-blue); outline: none; }   /* the box round it shows the focus (.kg-slab:focus-within) */
+.kg-ta::placeholder { color: #9bb0bd; opacity: 1; }
+.kg-carve { position: absolute; top: 16px; left: 18px; right: 18px; width: auto; display: none; pointer-events: none; }
+.kg-carving .kg-carve { display: block; }
+.kg-ch { opacity: 0; }
+.kg-ch.on { opacity: 1; animation: kg-ch .45s ease-out; }
+@keyframes kg-ch { from { opacity: 0; color: var(--brand-sky); text-shadow: 0 0 14px rgba(41, 171, 226, .55); } 40% { opacity: 1; } }
+.kg-pen-sign { display: flex; flex-direction: column; gap: .2em; margin: .9em 0 0; font: 600 .72rem/1.45 var(--body); letter-spacing: .2em; text-transform: uppercase; color: #8aa3b2; transition: color .5s; }
+.kg-pen-sign span + span { font-size: .8rem; font-weight: 500; letter-spacing: .06em; text-transform: none; }
+.kg-done .kg-pen-sign { color: #1f3a4a; }
+.kg-no { animation: kg-no .4s ease; }
+@keyframes kg-no { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.kg-left { margin: .6em 0 1em; font: 500 .8rem/1.3 var(--body); color: #8aa3b2; text-align: right; }
+.kg-left b { font-weight: 600; color: #1f3a4a; }
+.kg-asks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 1.5em; font: 500 .85rem/1.3 var(--body); color: #5b7383; }
+.kg-asks span { margin-right: 2px; }
+.kg-asks button { min-height: 40px; padding: 0 1.05em; border: 1px solid #d5e2ea; border-radius: 999px; background: #fff; color: #1f3a4a;
+  font: 600 .85rem/1 var(--title); cursor: pointer; box-shadow: 0 6px 18px rgba(17, 45, 60, .05); transition: transform .25s cubic-bezier(.2, .7, .2, 1), border-color .3s, box-shadow .25s; }
+.kg-asks button:hover { transform: translateY(-2px); border-color: #1f3a4a; box-shadow: 0 12px 26px rgba(17, 45, 60, .1); }
+.kg-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0 0 1.6em; }
+.kg-fields label { display: flex; flex-direction: column; gap: 6px; font: 600 .88rem/1.3 var(--title); color: #1f3a4a; }
+.kg-fields :is(input, select) { -webkit-appearance: none; appearance: none; width: 100%; min-height: 50px; margin: 0; padding: 11px 14px; border: 1px solid #d5e2ea;
+  border-radius: 12px; background-color: #f6f9fb; font: 500 1rem/1.4 var(--body); color: #1f3a4a; }
+.kg-fields select { padding-right: 42px; cursor: pointer; background: #f6f9fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f3a4a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 14px center / 18px no-repeat; }
+.kg-fields :is(input, select):focus { outline: 2px solid var(--brand-sky); outline-offset: -1px; background-color: #fff; }
+.kg-fields input::placeholder { color: #9bb0bd; }
+.kg-pen-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+.kg-pen-note { flex: 1 1 14rem; margin: 0; font-size: .88rem; line-height: 1.5; color: #5b7383; }
+.kg-pen-msg { min-height: 1.4em; margin: 1em 0 0; font: italic 400 1.35rem/1.3 var(--serif); color: #1f3a4a; }
+.kg-pen-msg:empty { margin: 0; min-height: 0; }
+.kg-pen :is(.kg-asks, .kg-fields, .kg-pen-foot, .kg-left) { transition: opacity .4s; }
+.kg-carving :is(.kg-asks, .kg-fields, .kg-pen-foot, .kg-left) { opacity: .25; pointer-events: none; }
+.kg-dust { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+@media (max-width: 760px) {
+  .kg-open-foot { justify-content: center; }
+  .kg-count { display: none; }
+  .kg-lines { display: flex; flex-direction: column; align-items: stretch; gap: 70px; }
+  .kg-line { width: 88%; margin: 0; transform: rotate(calc(var(--r, 0deg) * .5)); }
+  .kg-line:nth-child(even) { align-self: flex-end; text-align: right; }
+  .kg-line:nth-child(even) .kg-sign { align-items: flex-end; }
+  .kg-fields { grid-template-columns: 1fr; }
+  .kg-pen { padding: 12px; align-items: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kg-hint svg { animation: none; }
+  .kg-gl { transition: none; }
+}
+
+/* ---------- the Kurutu gee banner (build.py kurutu_banner): a slim strip of the wall with the real Mirror Wall photo,
+   on the Sigiriya page (under Top attractions) and in About's Guests' words; it leads to /kurutu-gee/ */
+.kgb { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: clamp(20px, 3vw, 44px); margin: clamp(48px, 6vw, 80px) 0 0; padding: clamp(18px, 2.4vw, 26px) clamp(20px, 3vw, 40px) clamp(18px, 2.4vw, 26px) clamp(18px, 2.4vw, 26px);
+  border-radius: 20px; color: rgba(var(--lime), .9); text-align: left;
+  background: radial-gradient(circle 360px at 22% 30%, rgba(255, 196, 120, .3), transparent 70%), var(--kg-grain), linear-gradient(115deg, #9c5c2b, #7a4219 55%, #5c2f12);
+  box-shadow: 0 24px 60px rgba(60, 28, 8, .18); }
+.kgb-ph { width: clamp(76px, 7vw, 100px); margin: 0; padding: 5px 5px 14px; border-radius: 3px; background: #fbf6ec; box-shadow: 0 10px 24px rgba(0, 0, 0, .3); transform: rotate(-3deg); }
+.kgb-ph img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 1px; }
+.kgb-k { margin: 0 0 .5em; font: 600 .74rem/1.4 var(--body); letter-spacing: .22em; text-transform: uppercase; color: rgba(var(--lime), .8); }
+.kgb-line { --d: 1px; max-width: 40rem; margin: 0; font: italic 400 clamp(1.3rem, 1.9vw, 1.75rem)/1.25 var(--serif); }
+.kgb .btn.gold { white-space: nowrap; }
+@media (max-width: 760px) {
+  .kgb { grid-template-columns: auto minmax(0, 1fr); }
+  .kgb-go { grid-column: 1 / -1; justify-self: start; }
 }

@@ -471,6 +471,15 @@ body.has-savebar .toasts { bottom: 92px; }
 .gap-grid td.z1 { background: #ece5d3; }
 .gap-grid td.z2 { background: #d6ecd9; color: var(--green); }
 .gap-grid.wx td { font-size: 12px; padding: 9px 4px; }
+/* the gaps, counted the tour search's way (admin.js viewGaps): smaller squares, as there are 18 moments; a blue ring
+   where the planned tours lift a square out of the red or the sand; the "Any tour" row first, in bold */
+.gap-grid.gaps td { font-size: 13px; padding: 7px 3px; min-width: 32px; }
+.gap-grid.gaps th { font-size: 12.5px; white-space: nowrap; }
+.gap-grid.gaps td.lift { box-shadow: inset 0 0 0 2px var(--blue); }
+.gap-grid.gaps tr.gap-all th, .gap-grid.gaps tr.gap-all td { border-bottom: 0; font-weight: 800; }
+.gap-grid.gaps tr.gap-all td { outline: 1px solid rgba(17, 61, 72, .12); outline-offset: -1px; }
+.pl-fix { gap: 6px; }
+.pl-fix .chip { cursor: default; }
 .gap-grid td.wx-G { background: #f2c75c; } .gap-grid td.wx-M { background: #ddd5c2; } .gap-grid td.wx-R { background: #9dbedd; }
 .gap-grid.wx th small { max-width: 210px; }
 .pl-events { margin-top: 16px; }

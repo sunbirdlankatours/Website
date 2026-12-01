@@ -153,6 +153,8 @@ We believe tourism is not just about seeing places — it’s about creating mea
 
 {{testimonials}}
 
+{{kurutu-banner}}
+
 {{partners}}
 :::
 
