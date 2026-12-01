@@ -1,6 +1,6 @@
 ---
 title: "Short Break: Sigiriya & Kandy"
-tagline: "ion Rock, wild elephants and the sacred city in five easy days"
+tagline: "Lion Rock, wild elephants and the sacred city in five easy days"
 category: "bespoke"
 themes:
   - culture-heritage
