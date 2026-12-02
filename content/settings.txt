@@ -19,7 +19,7 @@ address: No. 403, Elakanda Road, Hendala, Wattala 11300, Sri Lanka
 hours: 08.00 A.M - 5.00 P.M
 
 # Social media
-facebook: https://www.facebook.com/TOURS.SUNBIRDLANKA/
+facebook: https://www.facebook.com/sunbirdlankatourslk/
 instagram: https://www.instagram.com/sunbirdtours.srilanka/
 tripadvisor: https://www.tripadvisor.com/Attraction_Review-g297897-d16831459-Reviews-Sunbird_Lanka_Tours_Travels-Negombo_Western_Province.html
 # The score and number of reviews on Tripadvisor, shown under the guests' words (update them now and then)
