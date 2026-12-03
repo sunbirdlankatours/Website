@@ -379,11 +379,48 @@ try {
     pages.appendChild(box);
     sheets.push({ box, page, vp });
   }
+  // a link inside the PDF ("see Day 3"): scroll to that page
+  const jump = async dest => {
+    try {
+      const d = typeof dest === "string" ? await doc.getDestination(dest) : dest;
+      const ref = d && d[0];
+      const i = ref == null ? -1 : typeof ref === "object" ? await doc.getPageIndex(ref) : ref;
+      if (sheets[i]) sheets[i].box.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { console.error(e); }
+  };
+  // the picture can't hold the PDF's own links (the website, each hotel, WhatsApp...), so each one becomes a
+  // clear box laid over the picture, just where it sits on the page; only web, mail and phone links
+  const addLinks = (s, notes) => {
+    const w = s.vp.width, h = s.vp.height;
+    for (const a of notes || []) {
+      if (a.subtype !== "Link" || !a.rect) continue;
+      const url = typeof a.url === "string" && /^(https?:|mailto:|tel:)/i.test(a.url) ? a.url : "";
+      if (!url && !a.dest) continue;
+      const [x1, y1] = s.vp.convertToViewportPoint(a.rect[0], a.rect[1]);
+      const [x2, y2] = s.vp.convertToViewportPoint(a.rect[2], a.rect[3]);
+      const box = { left: Math.min(x1, x2) / w, top: Math.min(y1, y2) / h, width: Math.abs(x2 - x1) / w, height: Math.abs(y2 - y1) / h };
+      if (!(box.width > 0 && box.height > 0)) continue;
+      const el = document.createElement("a");
+      el.className = "lk";
+      for (const k in box) el.style[k] = (box[k] * 100).toFixed(3) + "%";
+      if (url) {
+        el.href = url;
+        el.title = url.replace(/^(mailto|tel):/i, "");
+        if (/^https?:/i.test(url)) { el.target = "_blank"; el.rel = "noopener noreferrer"; }
+      } else {
+        el.href = "#";
+        el.title = "Go to that page";
+        el.addEventListener("click", e => { e.preventDefault(); jump(a.dest); });
+      }
+      s.box.appendChild(el);
+    }
+  };
   // each page is drawn once, a little sharper than the screen (room to zoom in), then kept as a picture,
   // which phones hold far more easily than many big drawing canvases
   const draw = async s => {
     if (s.drawn) return;
     s.drawn = true;
+    const links = s.page.getAnnotations({ intent: "display" }).catch(e => { console.error(e); return []; });
     const css = s.box.clientWidth || pages.clientWidth || 800;
     const px = Math.min(2400, Math.round(css * Math.min(3, window.devicePixelRatio || 1) * 1.3));
     const vp = s.page.getViewport({ scale: px / s.vp.width });
@@ -397,6 +434,7 @@ try {
     img.src = blob ? URL.createObjectURL(blob) : canvas.toDataURL("image/jpeg", 0.92);
     await img.decode().catch(() => {});
     s.box.appendChild(img);
+    addLinks(s, await links);
     canvas.width = canvas.height = 0;
     s.page.cleanup();
   };
@@ -441,8 +479,12 @@ body{margin:0;min-height:100vh;background:#e9e6de;font:500 16px/1.5 system-ui,-a
 .plain{color:#1d75bb;font-weight:600}
 .pages{max-width:920px;margin:0 auto;padding:6px 0 90px;opacity:0;transition:opacity .6s ease}
 .ready .pages{opacity:1}
-.page{width:100%;margin:0 0 6px;background:#fff}
+.page{position:relative;width:100%;margin:0 0 6px;background:#fff}
 .page img{display:block;width:100%;height:100%}
+.lk{position:absolute;display:block;border-radius:3px;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease}
+.lk::after{content:"";position:absolute;inset:-3px -1px}
+.lk:active,.lk:focus-visible{background:rgba(29,117,187,.2);outline:none}
+@media (hover:hover){.lk:hover{background:rgba(29,117,187,.1)}}
 .save{position:fixed;z-index:3;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));
   width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.94);color:#113d48;
   box-shadow:0 4px 18px rgba(17,61,72,.22);animation:rise .5s ease both}
