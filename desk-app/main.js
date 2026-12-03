@@ -13,9 +13,10 @@
 
    Try it against the panel on this computer:  npm start -- --admin=http://localhost:8097/admin/ */
 
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain, shell, dialog, clipboard, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain, shell, dialog, clipboard, screen, systemPreferences, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 const APP_ID = 'lk.sunbirdtours.admin';
 const NAME = 'SunBird Admin';
@@ -31,6 +32,28 @@ let badge = { n: 0, label: '' };
 let updateReady = '';
 let updater = null;
 let checkByHand = false;
+
+// ------------------------------------------------------------------ the badge's colours, as Windows draws its own
+// Windows' own badges (WhatsApp's, Mail's) are the accent colour: its light shade with a black number on a dark taskbar,
+// its dark shade with a white number on a light one. The shades are in the accent palette (8 colours, lightest first).
+function badgeLook() {
+  const reg = (key, value) => {
+    try { return execFileSync('reg', ['query', key, '/v', value], { windowsHide: true, encoding: 'utf8', timeout: 3000 }); } catch (e) { return ''; }
+  };
+  const palette = (/AccentPalette\s+REG_BINARY\s+([0-9A-F]{64})/i.exec(reg('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent', 'AccentPalette')) || [])[1];
+  const lightBar = /SystemUsesLightTheme\s+REG_DWORD\s+0x0*1\s/i.test(reg('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', 'SystemUsesLightTheme') + ' ');
+  const shade = i => '#' + palette.slice(i * 8, i * 8 + 6).toLowerCase();
+  if (palette) return lightBar ? { fill: shade(4), text: '#ffffff' } : { fill: shade(1), text: '#000000' };
+  let accent = '';
+  try { accent = systemPreferences.getAccentColor(); } catch (e) { /* not on this Windows */ }
+  return { fill: /^[0-9a-f]{6}/i.test(accent) ? '#' + accent.slice(0, 6) : '#f46762', text: '#ffffff' };
+}
+let look = { fill: '#f46762', text: '#000000' };
+function lookAgain() {
+  const was = JSON.stringify(look);
+  look = badgeLook();
+  if (JSON.stringify(look) !== was && win && !win.isDestroyed()) win.webContents.send('desk:look', look); // the panel draws it again
+}
 
 // ------------------------------------------------------------------ small things kept between runs
 const settingsFile = () => path.join(app.getPath('userData'), 'desk.json');
@@ -70,6 +93,10 @@ if (!app.requestSingleInstanceLock()) {
 function start() {
   loadSettings();
   log('start ' + app.getVersion() + ' → ' + ADMIN.href + (process.argv.includes('--minimized') ? ' (minimized)' : ''));
+  look = badgeLook();
+  // a new accent colour, or the taskbar switched between light and dark
+  systemPreferences.on('accent-color-changed', () => setTimeout(lookAgain, 300));
+  nativeTheme.on('updated', () => setTimeout(lookAgain, 300));
   appMenu();
   makeWindow();
   makeTray();
@@ -108,11 +135,13 @@ function makeWindow() {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: true,
-      additionalArguments: ['--sunbird-admin=' + ADMIN.origin, '--sunbird-version=' + app.getVersion()],
+      additionalArguments: ['--sunbird-admin=' + ADMIN.origin, '--sunbird-version=' + app.getVersion(),
+        '--sunbird-look=' + look.fill.slice(1) + look.text.slice(1)],
     },
   });
   win.setMenuBarVisibility(false);
-  if (process.argv.includes('--minimized')) win.minimize(); // started with Windows: straight to the taskbar
+  // started with Windows: straight to the taskbar, without taking the keyboard from whatever opens next
+  if (process.argv.includes('--minimized')) { win.showInactive(); win.minimize(); }
   else { if (b.maximized) win.maximize(); win.show(); }
 
   const wc = win.webContents;
@@ -134,6 +163,7 @@ function makeWindow() {
     if (r === 0) e.preventDefault();
   });
   wc.on('context-menu', (_e, p) => contextMenu(p));
+  wc.on('did-finish-load', () => wc.send('desk:look', look)); // the colours as they are now (they may have changed)
   wc.on('render-process-gone', (_e, d) => { log('page stopped: ' + d.reason); if (d.reason !== 'clean-exit') setTimeout(() => win && win.loadURL(ADMIN.href), 2000); });
   // the mouse's back and forward buttons
   win.on('app-command', (_e, cmd) => {
@@ -237,13 +267,21 @@ function reloadPanel() {
 }
 
 // ------------------------------------------------------------------ what the panel asks for (preload.js)
-// the red number on the taskbar button: the panel draws it (a PNG) and says what it means
-ipcMain.on('desk:badge', (e, n, label, png) => {
+// the number on the taskbar button: the panel draws it (preload.js, one PNG per screen scale) and says what it means
+ipcMain.on('desk:badge', (e, n, label, pictures) => {
   if (!fromPanel(e)) return;
   n = Math.max(0, Math.min(99999, Math.floor(Number(n) || 0)));
   label = String(label || '').slice(0, 200);
   let img = null;
-  if (n && typeof png === 'string' && png.startsWith('data:image/png;base64,') && png.length < 300e3) img = nativeImage.createFromDataURL(png);
+  if (n && pictures && typeof pictures === 'object') {
+    img = nativeImage.createEmpty();
+    for (const [scale, url] of Object.entries(pictures)) {
+      const s = Number(scale);
+      if (s >= 1 && s <= 4 && typeof url === 'string' && url.startsWith('data:image/png;base64,') && url.length < 100e3) {
+        img.addRepresentation({ scaleFactor: s, dataURL: url });
+      }
+    }
+  }
   win.setOverlayIcon(img && !img.isEmpty() ? img : null, img ? label : '');
   if (badge.n !== n) log('badge ' + n + (label ? ' (' + label + ')' : ''));
   badge = { n, label };

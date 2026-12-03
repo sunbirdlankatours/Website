@@ -18,36 +18,58 @@ const argOf = name => {
 };
 const PANEL = argOf('sunbird-admin');
 
-// the red circle with the number, drawn here and handed to Windows as a picture
-function badgePicture(n) {
-  const size = 32;
+// The badge, drawn like Windows' own (WhatsApp's): a plain circle in the accent colour main.js reads from Windows,
+// with the number in its text colour. Windows shows it at 16 px on a 100% screen (20 at 125%, 24 at 150% …), so it
+// is drawn at each of those sizes and never shrunk, which keeps the number sharp.
+const lookArg = argOf('sunbird-look');
+let look = /^[0-9a-f]{12}$/i.test(lookArg) ? { fill: '#' + lookArg.slice(0, 6), text: '#' + lookArg.slice(6) } : { fill: '#f46762', text: '#000000' };
+const SCALES = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+function badgePicture(n, size) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
   g.beginPath();
-  g.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
-  g.fillStyle = '#d93025';
+  g.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  g.fillStyle = look.fill;
   g.fill();
-  g.lineWidth = 2;
-  g.strokeStyle = '#ffffff';
-  g.stroke();
   const t = n > 99 ? '99+' : String(n);
-  g.fillStyle = '#ffffff';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.font = '700 ' + (t.length === 1 ? 21 : t.length === 2 ? 16 : 11) + 'px "Segoe UI", Arial, sans-serif';
-  g.fillText(t, size / 2, size / 2 + 1);
+  // a digit about half as tall as the circle, as in Windows' badges; more digits get smaller to fit
+  const font = px => '600 ' + px + 'px "Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI", sans-serif';
+  let px = size * 0.75;
+  g.font = font(px);
+  let m = g.measureText(t);
+  const room = size * (t.length === 1 ? 0.62 : 0.84);
+  if (m.width > room) { px *= room / m.width; g.font = font(px); m = g.measureText(t); }
+  // centred on the ink itself, not on the font's line box
+  const inkW = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  const inkH = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  g.fillStyle = look.text;
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  g.fillText(t, (size - inkW) / 2 + m.actualBoundingBoxLeft, (size - inkH) / 2 + m.actualBoundingBoxAscent);
   return c.toDataURL('image/png');
 }
+const badgePictures = n => Object.fromEntries(SCALES.map(s => [s, badgePicture(n, Math.round(16 * s))]));
 
 if (PANEL && location.origin === PANEL) {
   const goFns = [];
+  let shown = null; // the badge as last set, to draw again in new colours
+  const sendBadge = (n, label) => {
+    shown = { n, label };
+    ipcRenderer.send('desk:badge', n, label, n ? badgePictures(n) : null);
+  };
   ipcRenderer.on('desk:go', (_e, go) => goFns.forEach(fn => { try { fn(go); } catch (e) { /* the panel's own trouble */ } }));
+  ipcRenderer.on('desk:look', (_e, l) => {
+    if (!l || !/^#[0-9a-f]{6}$/i.test(l.fill) || !/^#[0-9a-f]{6}$/i.test(l.text)) return;
+    const changed = l.fill !== look.fill || l.text !== look.text;
+    look = { fill: l.fill, text: l.text };
+    if (changed && shown && shown.n) sendBadge(shown.n, shown.label);
+  });
   contextBridge.exposeInMainWorld('sunbirdDesk', {
     version: argOf('sunbird-version'),
     setBadge(n, label) {
-      n = Math.max(0, Math.floor(Number(n) || 0));
-      ipcRenderer.send('desk:badge', n, String(label || ''), n ? badgePicture(n) : '');
+      sendBadge(Math.max(0, Math.floor(Number(n) || 0)), String(label || ''));
     },
     notify(o) {
       o = o || {};
