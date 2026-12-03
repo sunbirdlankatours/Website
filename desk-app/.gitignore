@@ -1,0 +1,4 @@
+# installed and built files
+node_modules/
+dist/
+tools/icons-preview.html

@@ -2001,6 +2001,7 @@
       plan.items = null;
       trip.items = null;
       try { localStorage.removeItem(INQ_KEY); sessionStorage.removeItem(INQ_KEY); } catch (e) { /* nothing stored */ }
+      stopWatch();
       setInquiryBadge();
     },
   };
@@ -2043,6 +2044,7 @@
   }
 
   function setInquiryBadge() {
+    deskBadge(); // and the red number on the desktop app's taskbar button
     const a = document.querySelector('.nav-link[data-route="#/inquiries"]');
     if (!a) return;
     const n = inq.counts.new || 0;
@@ -3105,6 +3107,246 @@
     main.replaceChildren(page(null, 'Not found', 'That page of the admin panel does not exist.', h('a.btn', { href: '#/' }, 'Back to the start')));
   }
 
+  // ====================================================================== the desktop app
+  // SunBird Admin, the Windows app (desk-app/ in the project), opens this same panel from the website and lends
+  // it what a web page can't do, as window.sunbirdDesk (desk-app/preload.js):
+  //   setBadge(n, label)                       the red number on the app's taskbar button (0 takes it away)
+  //   notify({title, body, tag, go, urgent})   a Windows notification; a click opens the app at go (a #/ address)
+  //   flash(on)                                the taskbar button blinks until someone looks
+  //   onGo(fn)                                 fn(go) after a notification was clicked
+  // What to count and what to say lives here, so a new kind of alert comes with an ordinary push to the website.
+  // The badge is new inquiries + chats waiting for an answer:
+  //   - inquiries are asked for every 2 minutes (15 seconds with python admin.py), and when the window comes back
+  //   - chats come on a live line to the inquiry box (the one the phone app uses), the moment a traveller writes
+  // In an ordinary browser there's no sunbirdDesk and none of this runs.
+  const desk = window.sunbirdDesk || null;
+  const W = {
+    on: false, timer: 0, ticks: 0, busy: false,
+    line: null, opened: false, lineTimer: 0, pingTimer: 0, tries: 0, bye: '',
+    chats: new Map(), // the open chats: id → summary, as the inquiry box sends it
+    seen: null,       // what this computer has told about already: {inq: highest inquiry id, chats: {id: updated}}
+  };
+  const watchEvery = () => (S.cfg.mode === 'local' ? 15e3 : 120e3);
+  const seenKey = () => 'sbDeskSeen.' + ((inqAuth.user && inqAuth.user.id) || 0);
+  function seenLoad() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(seenKey()) || 'null'); } catch (e) { /* start afresh */ }
+    // null: the first time on this computer, so what's there already isn't news
+    W.seen = { inq: v && Number.isFinite(v.inq) ? v.inq : null, chats: v && v.chats && typeof v.chats === 'object' ? v.chats : null };
+  }
+  const seenSave = () => { try { localStorage.setItem(seenKey(), JSON.stringify(W.seen)); } catch (e) { /* storage blocked */ } };
+
+  if (desk) {
+    desk.onGo(go => { if (go && /^#\//.test(go) && go !== location.hash) location.hash = go; });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && W.on) watchInquiries(); });
+    window.addEventListener('online', () => {
+      if (!W.on) return;
+      watchInquiries();
+      if (!W.line) { clearTimeout(W.lineTimer); openLine(); }
+    });
+  }
+
+  function startWatch() {
+    if (!desk || W.on || !inqBase() || !inqAuth.token) return;
+    W.on = true;
+    W.bye = '';
+    seenLoad();
+    watchInquiries();
+    watchChats();
+    openLine();
+    W.timer = setInterval(() => {
+      watchInquiries();
+      if (++W.ticks % 5 === 0) watchChats(); // now and then the chats too, in case the live line missed something
+    }, watchEvery());
+  }
+
+  function stopWatch() {
+    if (!W.on) return;
+    W.on = false;
+    clearInterval(W.timer);
+    closeLine();
+    W.chats.clear();
+    W.seen = null;
+    W.opened = false;
+    deskBadge();
+  }
+
+  // the red number on the taskbar: new inquiries + chats waiting for an answer
+  let badgeWas = '';
+  const waitingChats = () => [...W.chats.values()].filter(c => c.status === 'open' && c.unread > 0);
+  function deskBadge() {
+    if (!desk) return;
+    const letters = W.on ? inq.counts.new || 0 : 0;
+    const chats = W.on ? waitingChats().length : 0;
+    const n = letters + chats;
+    const label = [letters ? plural(letters, 'new inquiry', 'new inquiries') : '',
+      chats ? plural(chats, 'chat') + ' waiting for an answer' : ''].filter(Boolean).join(', ');
+    document.title = (n ? '(' + n + ') ' : '') + 'Sunbird admin';
+    if (!chats) desk.flash(false);
+    if (badgeWas === n + label) return;
+    badgeWas = n + label;
+    desk.setBadge(n, label || 'Nothing new');
+  }
+
+  // new inquiries: the list again, and a notification for each letter this computer hasn't told about
+  async function watchInquiries() {
+    if (!W.on || W.busy) return;
+    W.busy = true;
+    let d;
+    try { d = await inqApi('GET', '/api/inquiries'); } catch (e) { return; } finally { W.busy = false; } // offline: next time
+    if (!W.on) return;
+    const items = d.items || [];
+    const before = inq.items ? inq.items.map(it => it.id + it.status).join() : null;
+    const had = new Map((inq.items || []).map(it => [it.id, it]));
+    // the same objects stay (an inquiry open on screen keeps working), with what the inquiry box says now
+    inq.items = items.map(it => (had.has(it.id) ? Object.assign(had.get(it.id), it) : it));
+    inq.counts = d.counts || {};
+    inq.more = !!d.more;
+    inq.error = null;
+    setInquiryBadge();
+    // the list on screen shows them, unless someone is typing a search
+    if (before !== null && before !== inq.items.map(it => it.id + it.status).join()
+      && /^#\/inquiries\/?$/.test(location.hash) && !(document.activeElement && document.activeElement.type === 'search')) route();
+
+    const top = items.reduce((m, it) => Math.max(m, it.id), 0);
+    if (W.seen.inq == null) { W.seen.inq = top; seenSave(); return; }
+    const fresh = items.filter(it => it.id > W.seen.inq && it.status === 'new');
+    if (top > W.seen.inq) { W.seen.inq = top; seenSave(); }
+    if (fresh.length > 3) {
+      desk.notify({ title: plural(fresh.length, 'new inquiry', 'new inquiries'), body: fresh.map(it => it.name).filter(Boolean).slice(0, 5).join(', '),
+        tag: 'inquiries', go: '#/inquiries' });
+    } else {
+      fresh.reverse().forEach(it => desk.notify({
+        title: 'New inquiry from ' + (it.name || 'a traveller'),
+        body: [inqTrip(it), (it.data || {}).country || it.country].filter(Boolean).join(' · '),
+        tag: 'inquiry-' + it.id, go: '#/inquiries/' + it.id }));
+    }
+  }
+
+  // the open chats, all at once: when the watch starts, when the live line opens again, and now and then
+  async function watchChats() {
+    if (!W.on) return;
+    let d;
+    try { d = await inqApi('GET', '/api/chats'); } catch (e) { return; }
+    if (!W.on) return;
+    W.chats = new Map((d.items || []).map(c => [c.id, c]));
+    const first = W.seen.chats == null;
+    if (first) W.seen.chats = {};
+    // chats that started or were written in while this computer wasn't listening (asleep, offline)
+    for (const c of waitingChats()) {
+      if (!first && W.seen.chats[c.id] !== c.updated) tellChat(c, c.last_text);
+      W.seen.chats[c.id] = c.updated;
+    }
+    for (const id of Object.keys(W.seen.chats)) if (!W.chats.has(Number(id))) delete W.seen.chats[id];
+    seenSave();
+    deskBadge();
+  }
+
+  function tellChat(c, text) {
+    const me = inqAuth.user && inqAuth.user.id;
+    if (c.member && me && c.member !== me) return; // a colleague is answering it: their phone hears about it
+    desk.notify({
+      title: (c.name || 'A traveller') + ' is chatting on the website',
+      body: (text ? '“' + text + '”\n' : '') + 'Answer in the SunBird app on your phone.',
+      tag: 'chat-' + c.id, go: '', urgent: true });
+    desk.flash(true);
+  }
+
+  // the live line (WebSocket) to the inquiry box's doorbell (worker/src/desk.js)
+  function openLine() {
+    if (!W.on || W.line || W.bye === 'signed out' || typeof WebSocket === 'undefined') return;
+    clearTimeout(W.lineTimer);
+    let ws;
+    try {
+      ws = new WebSocket(inqBase().replace(/^http/i, 'ws') + '/api/chat/live', ['sunbird', 'team.' + inqAuth.token]);
+    } catch (e) { return lineAgain(); }
+    W.line = ws;
+    ws.onopen = () => {
+      W.tries = 0;
+      ws.send('ping');
+      clearInterval(W.pingTimer);
+      W.pingTimer = setInterval(() => { try { ws.send('ping'); } catch (e) { /* closing */ } }, 30e3);
+      if (W.opened) watchChats(); // open again after a break: catch up
+      W.opened = true;
+    };
+    ws.onmessage = ev => {
+      if (ev.data === 'pong') return;
+      let m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      lineNews(m);
+    };
+    ws.onerror = () => { /* onclose follows */ };
+    ws.onclose = () => {
+      clearInterval(W.pingTimer);
+      if (W.line !== ws) return;
+      W.line = null;
+      lineAgain();
+    };
+  }
+  function lineAgain() {
+    clearTimeout(W.lineTimer);
+    if (!W.on || W.bye === 'signed out') return;
+    W.tries++;
+    W.lineTimer = setTimeout(openLine, Math.min(120e3, 2e3 * 2 ** Math.min(W.tries, 6)));
+  }
+  function closeLine() {
+    clearTimeout(W.lineTimer);
+    clearInterval(W.pingTimer);
+    const ws = W.line;
+    W.line = null;
+    if (ws) { ws.onclose = null; try { ws.close(); } catch (e) { /* closed */ } }
+  }
+
+  function lineNews(m) {
+    if (!m || !W.on) return;
+    if (m.t === 'bye') { // signed out somewhere: the next question to the inquiry box shows the sign-in
+      W.bye = m.why || 'bye';
+      if (m.why === 'signed out') watchInquiries();
+      return;
+    }
+    if (m.t === 'gone') { W.chats.delete(m.chat); deskBadge(); return; }
+    if ((m.t === 'message' || m.t === 'chat') && m.summary) {
+      const c = m.summary;
+      if (c.status === 'open') W.chats.set(c.id, c); else W.chats.delete(c.id);
+      if (m.t === 'message' && m.message && m.message.who === 'visitor') {
+        if (W.seen.chats) { W.seen.chats[c.id] = c.updated; seenSave(); }
+        tellChat(c, m.message.text);
+      }
+      deskBadge();
+    }
+  }
+
+  // ====================================================================== a new version of the panel
+  // build.py (and admin.py) put a fingerprint of the panel's files in config.json. Every 5 minutes, and when the
+  // window comes back, the panel asks for config.json again: a new fingerprint means the website was published with
+  // a changed panel, so a note offers to reload. In the desktop app a panel nobody has looked at for 10 minutes,
+  // with nothing unsaved, reloads by itself.
+  const NV = { timer: 0, found: false, note: null, hiddenAt: document.hidden ? Date.now() : 0 };
+  document.addEventListener('visibilitychange', () => {
+    NV.hiddenAt = document.hidden ? Date.now() : 0;
+    if (!document.hidden) checkVersion();
+  });
+  function watchVersion() {
+    if (NV.timer || !S.cfg.build) return;
+    NV.timer = setInterval(checkVersion, 5 * 60e3);
+  }
+  async function checkVersion() {
+    if (!S.cfg.build || !S.started) return;
+    if (!NV.found) {
+      let cfg = null;
+      try { cfg = await (await fetch('config.json?t=' + Date.now(), { cache: 'no-store' })).json(); } catch (e) { return; }
+      if (!cfg || !cfg.build || cfg.build === S.cfg.build) return;
+      NV.found = true;
+    }
+    const quiet = desk && document.hidden && NV.hiddenAt && Date.now() - NV.hiddenAt > 10 * 60e3
+      && !(S.editor && S.editor.isDirty()) && !document.querySelector('.dlg-wrap');
+    if (quiet) return location.reload();
+    if (!NV.note) {
+      NV.note = toast('A new version of the admin panel is ready.', { sticky: true });
+      NV.note.el.append(h('button.toast-btn', { type: 'button', onclick: () => location.reload() }, 'Reload'));
+    }
+  }
+
   // ====================================================================== routing
   let lastHash = location.hash;
   let skipHash = false;
@@ -3222,8 +3464,10 @@
     S.started = true;
     setStatus('', S.be.mode === 'local' ? 'Ready' : 'Signed in');
     route();
-    // the number of new inquiries, next to Inquiries in the menu
-    if (inqBase() && inqAuth.token && !inq.items) loadInquiries().catch(e => { inq.error = e; });
+    // the number of new inquiries, next to Inquiries in the menu (the desktop app keeps it up to date itself)
+    if (desk) startWatch();
+    else if (inqBase() && inqAuth.token && !inq.items) loadInquiries().catch(e => { inq.error = e; });
+    watchVersion();
   }
 
   // with an inquiry box, everyone signs in with their own email and password before anything else

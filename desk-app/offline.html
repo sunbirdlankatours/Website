@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SunBird Admin</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: grid; place-items: center; background: #f7f5f0; color: #3d4a4d; font: 15px/1.55 "Segoe UI", system-ui, sans-serif; }
+  .box { text-align: center; max-width: 420px; padding: 24px; }
+  img { width: 88px; height: 88px; }
+  h1 { font: 400 34px/1.1 Georgia, serif; color: #113d48; margin: 18px 0 8px; }
+  p { margin: 0 0 18px; }
+  small { display: block; color: #6f7a7c; margin-top: 14px; }
+  button { padding: 11px 20px; border-radius: 6px; border: 1px solid #f2c75c; background: #f2c75c; color: #0c2c34; font: 700 14px/1.1 "Segoe UI", sans-serif; cursor: pointer; }
+  button:hover { background: #e0b03c; border-color: #e0b03c; }
+</style>
+</head>
+<body>
+<div class="box">
+  <img src="assets/icon-256.png" alt="">
+  <h1>Can’t reach the website</h1>
+  <p>The admin panel opens from sunbirdtours.lk, so it needs the internet. Check the connection.</p>
+  <button type="button" id="again">Try again</button>
+  <small id="when">It tries again by itself every 15 seconds.</small>
+</div>
+<script>
+  // the panel's address comes from main.js; only a web address is followed
+  const q = new URLSearchParams(location.search);
+  const admin = q.get('admin') || '';
+  const go = () => { if (/^https?:\/\//.test(admin)) location.replace(admin); };
+  document.getElementById('again').addEventListener('click', go);
+  setInterval(() => { if (navigator.onLine) go(); }, 15000);
+  window.addEventListener('online', () => setTimeout(go, 1500));
+</script>
+</body>
+</html>

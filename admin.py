@@ -16,6 +16,7 @@ instead (see README.md). Needs only Python 3.8+ (no extra packages).
     python admin.py 8097 --no-open     another port, and don't open the browser
 """
 import base64
+import hashlib
 import http.server
 import json
 import mimetypes
@@ -54,6 +55,18 @@ def inquiry_api():
             pass
     v = v.strip()
     return "" if v.lower() in ("off", "no", "0") else v.rstrip("/")
+
+
+def admin_build():
+    """A fingerprint of the panel's files, like build.py's: an open panel offers to reload when it changes."""
+    h = hashlib.sha1()
+    for name in sorted(os.listdir(PANEL)):
+        p = os.path.join(PANEL, name)
+        if os.path.isfile(p):
+            h.update(name.encode("utf-8") + b"\0")
+            with open(p, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()[:12]
 
 
 def run_build():
@@ -151,7 +164,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
         if u.path == "/admin/config.json":
-            return self.send_json({"mode": "local", "inquiry_api": inquiry_api()})
+            return self.send_json({"mode": "local", "inquiry_api": inquiry_api(), "build": admin_build()})
         if not u.path.startswith("/api/"):
             return super().do_GET()
         if not self.local_only():

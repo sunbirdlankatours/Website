@@ -35,6 +35,21 @@ def inquiry_api(s):
     return "" if v.lower() in ("off", "no", "0") else v.rstrip("/")
 
 
+# A fingerprint of the admin panel's own files (static/admin/). It goes in admin/config.json: a panel that has been
+# open for a while asks for config.json again, and a changed fingerprint means a new version was published, so it
+# offers to reload (admin.js → checkVersion). admin.py works it out the same way.
+def admin_build():
+    h = hashlib.sha1()
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "admin")
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        p = os.path.join(folder, name)
+        if os.path.isfile(p):
+            h.update(name.encode("utf-8") + b"\0")
+            with open(p, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()[:12]
+
+
 # =============================================================== reading files
 def read_lines(path):
     if not os.path.exists(path):
@@ -3817,7 +3832,7 @@ def main():
         with open(os.path.join(OUT, "admin", "config.json"), "w", encoding="utf-8") as f:
             json.dump({"mode": "github", "repo": site.s.get("admin_repo", ""),
                        "branch": site.s.get("admin_branch", "main") or "main",
-                       "inquiry_api": inquiry_api(site.s)}, f)
+                       "inquiry_api": inquiry_api(site.s), "build": admin_build()}, f)
     # the admin panel's Planner counts the gaps in the tour line-up with the tour finder's own data
     os.makedirs(os.path.join(OUT, "data"), exist_ok=True)
     with open(os.path.join(OUT, "data", "planner.json"), "w", encoding="utf-8") as f:

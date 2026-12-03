@@ -333,6 +333,8 @@ body.has-savebar .toasts { bottom: 92px; }
 .toast.in { opacity: 1; transform: none; }
 .toast.bad { background: #7d2620; }
 .toast a { color: var(--gold); white-space: nowrap; }
+.toast-btn { padding: 0; border: 0; background: none; color: var(--gold); font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.toast-btn:hover { text-decoration: underline; }
 
 /* ---------------------------------------------------------------- sign in */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--paper); }
