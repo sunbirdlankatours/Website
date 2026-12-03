@@ -1018,7 +1018,15 @@ class Builder:
             '<a class="btn gold tf-go" href="/contact-us/#plan">Plan this trip{arrow}</a></p>'
             '</div>'
             '<div class="tl">'
-            '<ol class="tl-list">{rows}</ol>'
+            # after the first three tours, once they've answered something: their own trip written back, and the
+            # offer to hand-make it (site.js puts it in place, fills in their answers and shows it on multi-day tours)
+            '<ol class="tl-list">{rows}'
+            '<li class="tl-own" hidden><div class="tl-own-in"><p class="kicker tl-own-k">Made by hand, for you</p>'
+            '<p class="tl-own-you"></p>'
+            '<p class="tl-own-say">These tours come close. The best one for you is the one we make for you.</p>'
+            '<p class="tl-own-s">Every itinerary we send is made by hand, by our team, for the people going. '
+            'Send us your trip and we’ll shape it around you.</p></div>'
+            '<a class="btn gold tf-go" href="/contact-us/#plan">Make my trip by hand{arrow}</a></li></ol>'
             '<div class="tl-end"><p class="tl-end-say">Not quite it? Every trip we plan is made for the people going.</p>'
             '<a class="btn gold tf-go" href="/contact-us/#plan">Send us your sentence{arrow}</a></div>'
             '</div></div>'

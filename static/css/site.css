@@ -2593,12 +2593,27 @@ html.lt-lock .tour-back, body.nav-open .tour-back, html.cb-lock .tour-back { dis
 .tl-row:is(:hover, :focus-within) .tl-go { opacity: 1; transform: none; }
 .tl-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 30px; margin: 28px 0 0; padding: 28px 30px; border-radius: 14px; background: #eef6f9; }
 .tl-end-say { margin: 0; max-width: 30rem; font: 400 clamp(1.4rem, 2vw, 1.8rem)/1.25 var(--serif); color: #1f3a4a; }
+/* after the first three tours: "made by hand, for you", their own trip written back and the offer to shape it. Warm
+   paper, so it reads as a note from us between the tour cards, not one more tour */
+.tl-own { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px 44px; margin: 14px 0;
+  padding: 30px 34px; border: 1px solid #efe2c2; border-radius: 14px; background: #fdf8ec; }
+.tl-own[hidden] { display: none; }
+.tl-own-in { display: grid; gap: 8px; min-width: 0; }
+.tl-own-k { margin: 0; color: #9a6400; }
+.tl-own-you { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; padding: 0; }
+.tl-own-you:empty { display: none; }
+.tl-own-you span { padding: 5px 12px; border: 1px solid #ecdcb4; border-radius: 999px; background: #fff; font-size: .8rem; font-weight: 600; line-height: 1.3; color: #1f3a4a; }
+.tl-own-say { margin: 4px 0 0; max-width: 34rem; font: 400 clamp(1.5rem, 2.2vw, 2rem)/1.2 var(--serif); color: #1f3a4a; text-wrap: balance; }
+.tl-own-s { margin: 0; max-width: 36rem; font-size: .92rem; line-height: 1.55; color: #4a6170; }
+.tl-own .btn.gold { white-space: nowrap; }
+.tl-own.tl-own-new { animation: hh-up .7s cubic-bezier(.2, .7, .2, 1) both; }
 /* tablets and phones: the month strip goes under the card's words */
 @media (max-width: 979px) {
   .tl-link { grid-template-columns: 112px minmax(0, 1fr); gap: 10px 16px; padding: 12px; }
   .tl-go { display: none; }
   .tl-ms { grid-column: 2; max-width: 240px; gap: 5px; }
   .tl-ms i { height: 16px; font-size: .56rem; }
+  .tl-own { grid-template-columns: minmax(0, 1fr); justify-items: start; padding: 26px 26px 28px; }
 }
 @media (max-width: 600px) {
   .tp-bar { gap: 16px 12px; }
@@ -2622,6 +2637,7 @@ html.lt-lock .tour-back, body.nav-open .tour-back, html.cb-lock .tour-back { dis
   .tl-t { font-size: 1.3rem; }
   .tl-route { display: none; }
   .tl-end { padding: 22px; }
+  .tl-own { justify-items: stretch; margin: 8px 0; padding: 22px 20px 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tf-chips.in .tf-c, .tf-chips.in .tf-box, .tf-chips.in .sl, .tf-b.new, .tf-wd.new, .tp-got { animation: none; }
@@ -2721,6 +2737,7 @@ html.tf-dark { background-color: #10303c; }
 .tp.tp-in .tl-row:nth-child(3) { animation-delay: .52s; }
 .tp.tp-in .tl-row:nth-child(4) { animation-delay: .6s; }
 .tp.tp-in .tl-row:nth-child(n+5) { animation-delay: .68s; }
+.tp.tp-in .tl-own { animation: hh-up .8s .62s cubic-bezier(.2, .7, .2, 1) both; }
 @media (max-width: 760px) {
   .tf-intro .band.finder { padding: 132px 0 28px; }
   .tf-intro .tf-show { width: 100%; margin: 6px 0 0; }
@@ -2733,7 +2750,7 @@ html.tf-dark { background-color: #10303c; }
 @media (prefers-reduced-motion: reduce) {
   .tf-bg img { transition: opacity .4s; transform: none; }
   .tf-bg img.on { transform: none; }
-  .tp.tp-in :is(.tp-bar, .tp-wx, .tp-head, .tl-row) { animation: none; }
+  .tp.tp-in :is(.tp-bar, .tp-wx, .tp-head, .tl-row, .tl-own), .tl-own.tl-own-new { animation: none; }
   .tf-c:hover { transform: none; }
 }
 

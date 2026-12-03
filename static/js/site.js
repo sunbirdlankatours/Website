@@ -2194,6 +2194,8 @@
     var skip = tf.querySelector(".tf-skip"), reset = tf.querySelector(".tf-reset"), showBtn = tf.querySelector(".tf-show");
     var tp = tf.querySelector(".tp"), list = tf.querySelector(".tl-list"), count = tf.querySelector(".tf-count");
     var gos = [].slice.call(tf.querySelectorAll(".tf-go")), rows = [].slice.call(tf.querySelectorAll(".tl-row"));
+    var own = tf.querySelector(".tl-own"), ownYou = own && own.querySelector(".tl-own-you"), ownSay = own && own.querySelector(".tl-own-say");
+    if (!ownYou || !ownSay) own = null;
     var selWho = tf.querySelector("#tp-who"), selLen = tf.querySelector("#tp-len");
     var wBtns = [].slice.call(tf.querySelectorAll(".tp-w"));
     var planImg = function (w) {
@@ -2552,13 +2554,38 @@
         return 0;
       });
     };
+    // the handmade card: their trip written back ("On your own · About a week · Mid March · Tea country, beach days
+    // and Ayurveda"), and when no tour of ours has every moment picked, it says so
+    var drawOwn = function () {
+      var bits = [], n = s.love.length;
+      if (s.who >= 0) bits.push(cap1(WHO[s.who].replace(/\bmy\b/, "your").replace(/\bour\b/, "your")));
+      if (s.len >= 0) bits.push(cap1(LEN[s.len][0]));
+      if (s.month >= 0) bits.push(cap1(whenText()));
+      if (n) bits.push(cap1(n > 3 ? s.love.slice(0, 2).map(moSay).join(", ") + " and " + (n - 2) + " more" : andList(s.love.map(moSay))));
+      ownYou.innerHTML = bits.map(function (b) { return "<span>" + escHtml(b) + "</span>"; }).join("");
+      var held = !n || data.tours.some(function (t) {
+        return t[3] > 1 && s.love.every(function (k) { return (t[11] || []).indexOf(k) >= 0; });
+      });
+      ownSay.textContent = held ? "These tours come close. The best one for you is the one we make for you."
+        : "None of our tours has " + (n === 1 ? moSay(s.love[0]) : n === 2 ? "both" : "all " + (NUMW[n] || n)) + " yet. We’ll hand-make one that does.";
+    };
     var drawList = function () {
       var any = anything(), res = rank();
       var mine = res.filter(function (x) { return (data.tours[x.i][3] === 1) === (tab === 1); });
       var glide = drawn && !calmDest && !intro() && !inFlight;
-      var before = glide ? rows.map(function (r) { return r.hidden ? null : r.getBoundingClientRect().top; }) : null;
+      var movers = own ? rows.concat([own]) : rows;
+      var before = glide ? movers.map(function (r) { return r.hidden ? null : r.getBoundingClientRect().top; }) : null;
       res.forEach(function (x) { list.appendChild(rowOf[x.i]); });
       rows.forEach(function (r) { r.hidden = (r.getAttribute("data-day") === "1") !== (tab === 1); });
+      // the handmade card goes after the first three tours (after them all when there are fewer), on multi-day tours,
+      // once anything is answered; when it comes back it rises in
+      if (own) {
+        var ownOn = any && tab === 0;
+        list.insertBefore(own, mine[3] ? rowOf[mine[3].i] : null);
+        if (ownOn) drawOwn();
+        if (ownOn && own.hidden && drawn && !intro()) { own.classList.remove("tl-own-new"); void own.offsetWidth; own.classList.add("tl-own-new"); }
+        own.hidden = !ownOn;
+      }
       mine.forEach(function (x, k) {
         var r = rowOf[x.i], wxEl = r.querySelector(".tl-wx"), whyEl = r.querySelector(".tl-why"), best = any && k === 0;
         r.classList.toggle("best", best);
@@ -2573,7 +2600,7 @@
       tabs.forEach(function (b, k) { b.setAttribute("aria-selected", k === tab ? "true" : "false"); });
       if (clearBtn) clearBtn.hidden = !any;
       if (glide) {   // each card glides from where it was to its new place
-        rows.forEach(function (r, j) {
+        movers.forEach(function (r, j) {
           if (r.hidden || before[j] === null) return;
           var dy = before[j] - r.getBoundingClientRect().top;
           if (Math.abs(dy) < 1) return;
@@ -2581,7 +2608,7 @@
           r.style.transform = "translateY(" + dy.toFixed(1) + "px)";
         });
         void list.offsetHeight;
-        rows.forEach(function (r) {
+        movers.forEach(function (r) {
           if (!r.style.transform) return;
           r.style.transition = "transform .7s cubic-bezier(.2, .7, .2, 1)";
           r.style.transform = "";
