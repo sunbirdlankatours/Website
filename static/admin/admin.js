@@ -2068,8 +2068,12 @@
   };
   const fullDate = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }); };
   const waDigits = p => { const d = String(p || '').replace(/[^\d+]/g, '').replace(/^00/, '+'); return d.replace(/\D/g, '').length >= 8 ? d.replace(/\D/g, '') : ''; };
+  // a travel agent's form from /travel-agents/ (build.py agent_form): the agency is the first line of its message
+  const isAgent = it => (it.data || {}).form === 'Agent form';
+  const agencyOf = it => ((/^Agency: (.+)$/m.exec((it.data || {}).message || '') || [])[1] || '').trim();
   const inqTrip = it => {
     const d = it.data || {};
+    if (isAgent(it)) return ['Travel agent', agencyOf(it)].filter(Boolean).join(' · ');
     return [d.tour || (d.form === 'Letter' ? 'Trip plan' : 'Enquiry'), daysText(d.days), d.arrival || d.arrival_date].filter(Boolean).join(' · ');
   };
   const daysText = v => (/^\d+$/.test(v || '') ? plural(+v, 'day') : v);
@@ -2181,11 +2185,12 @@
     const list = h('div.doc-list.inq-list');
     const draw = () => {
       const all = inq.items.length;
-      const counts = Object.assign({ all }, inq.counts);
-      chips.replaceChildren(...INQ_STATUS.concat([['all', 'All']]).map(([k, label]) => h('button.inq-chip' + (inq.filter === k ? '.on' : ''),
+      // "Travel agents" keeps the agents' forms apart (they show under New, Replied… too, so none is missed)
+      const counts = Object.assign({ all, agents: inq.items.filter(isAgent).length }, inq.counts);
+      chips.replaceChildren(...INQ_STATUS.concat([['all', 'All'], ['agents', 'Travel agents']]).map(([k, label]) => h('button.inq-chip' + (inq.filter === k ? '.on' : ''),
         { type: 'button', onclick: () => { inq.filter = k; draw(); } }, label, h('b', String(counts[k] || 0)))));
       const q = inq.q.trim().toLowerCase();
-      const rows = inq.items.filter(it => (inq.filter === 'all' || it.status === inq.filter)
+      const rows = inq.items.filter(it => (inq.filter === 'all' || it.status === inq.filter || (inq.filter === 'agents' && isAgent(it)))
         && (!q || [it.name, it.email, it.phone, it.country, it.tour, (it.data || {}).message, it.note].join(' ').toLowerCase().includes(q)));
       if (!rows.length) {
         list.replaceChildren(h('p.inq-empty', q ? 'Nothing matches that search.'
@@ -2193,7 +2198,7 @@
         return;
       }
       list.replaceChildren(...rows.map(it => h('a.doc-row.inq-row' + (it.status === 'new' ? '.unread' : ''), { href: '#/inquiries/' + it.id },
-        h('div.inq-av', (it.name || '?').trim().charAt(0).toUpperCase()),
+        h('div.inq-av' + (isAgent(it) ? '.agent' : ''), (it.name || '?').trim().charAt(0).toUpperCase()),
         h('div.dr-text', h('b', it.name, it.country ? h('span.inq-country', ' · ' + it.country) : null), h('small', inqTrip(it))),
         h('div.inq-side', h('small.inq-when', { title: fullDate(it.created) }, whenText(it.created)), statusPill(it.status)))));
     };
@@ -2242,6 +2247,7 @@
     const facts = [
       ['Email', h('a', { href: 'mailto:' + it.email }, it.email)],
       ['Phone / WhatsApp', it.phone ? (wa ? h('a', { href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener' }, it.phone) : it.phone) : null],
+      ['Agency', isAgent(it) ? agencyOf(it) : null],
       ['Country', d.country],
       ['Travellers', d.travellers || [d.adults && plural(+d.adults || 0, 'adult'), +d.children ? plural(+d.children, 'child', 'children') : ''].filter(Boolean).join(', ')],
       ['Arriving', d.arrival || d.arrival_date],
@@ -2272,7 +2278,7 @@
       } catch (e) { toast(e.message, { bad: true }); }
     };
 
-    main.replaceChildren(page(back, it.name || 'Inquiry', [d.form === 'Letter' ? 'Trip letter' : 'Enquiry form', fullDate(it.created)].filter(Boolean).join(' · '),
+    main.replaceChildren(page(back, it.name || 'Inquiry', [d.form === 'Letter' ? 'Trip letter' : isAgent(it) ? 'Travel agent' : 'Enquiry form', fullDate(it.created)].filter(Boolean).join(' · '),
       h('div.inq-actions',
         h('a.btn.gold', { href: mail }, icon('mail'), 'Reply by email'),
         wa ? h('a.btn', { href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener' }, 'WhatsApp') : null,

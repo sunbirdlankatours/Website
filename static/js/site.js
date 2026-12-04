@@ -3775,7 +3775,12 @@
     });
   };
   var sendInquiry = function (data) {
-    var told = function (r) { track("generate_lead", lead(data)); return r; };   // only once it got through
+    // only once it got through. A travel agent's form (/travel-agents/) is its own event, never a Google Ads lead:
+    // the Ads campaign looks for travellers
+    var told = function (r) {
+      if (data.form === "Agent form") track("agent_request", {}); else track("generate_lead", lead(data));
+      return r;
+    };
     if (sandbox) { if (window.console) console.info("Sandbox: not sent", data); return pretendSend().then(told); }
     var ways = [];
     if (cfg.api) ways.push(postJson(cfg.api, data));
@@ -3790,6 +3795,299 @@
       var left = ways.length;
       ways.forEach(function (p) { p.then(function () { ok(true); }, function () { if (--left === 0) no(new Error("failed")); }); });
     }).then(told);
+  };
+  // ---- the airmail send-off, shared by the trip letter ({{letter}}, below) and the travel agents' letter
+  // ({{agent-letter}}): o.root is the letter's .lt, o.paper its paper, o.env its envelope (drawn in the page, build.py
+  // letter_envelope), o.aside what steps aside while it plays (the trip letter's step panel, sliding off; the agents'
+  // button row, fading with o.fade).
+  // o.from() gives [name, country] for the envelope and o.stamp() [photo, its focus] for the stamp (or null: the one
+  // in the page stays). o.start(), o.failed(), o.landed() (it went, before the envelope turns over) and o.done() tell
+  // the letter how it goes. seal(ok) plays it while ok (the sending) is under way; clean() puts it all away.
+  var sendOffs = 0;
+  var sendOff = function (o) {
+    var root = o.root, paper = o.paper, env = o.env, aside = o.aside;
+    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var MON = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
+    // ---- the send-off. It plays on a layer over the whole letter (scene), while the step panel steps aside, so the
+    // envelope is the one thing to look at: the letter (a copy of the paper cut in thirds) comes to the middle and
+    // folds, writing and all; it drops as the airmail envelope comes up, the envelope catches it with a little bounce
+    // and the flap snaps shut. Once the letter has really gone, the envelope turns over to its address side, is stamped and
+    // postmarked, and flies off along a curve, leaving a dotted airmail trail. If it doesn't go through, it all runs
+    // back: the flap opens, the letter comes out, unfolds and goes back to its place.
+    var scene = d.createElement("div");
+    scene.className = "lt-scene";
+    scene.setAttribute("aria-hidden", "true");
+    var mid = "lt-trail-m" + (++sendOffs);
+    scene.innerHTML = '<svg class="lt-trail"><defs><mask id="' + mid + '" maskUnits="userSpaceOnUse" x="-50%" y="-50%" width="200%" height="200%">' +
+      '<path class="lt-trail-r" pathLength="1"/></mask></defs><path class="lt-trail-p" mask="url(#' + mid + ')"/></svg>';
+    scene.appendChild(env);
+    root.appendChild(scene);
+    var envQ = function (sel) { return env.querySelector(sel); };
+    var card = envQ(".lt-env-card"), sideA = envQ(".lt-env-a"), envIn = envQ(".lt-env-in"), flap = envQ(".lt-env-flap");
+    var flapIn = envQ(".lt-flap-in"), flapOut = envQ(".lt-flap-out"), pocket = envQ(".lt-env-pocket"), shade = envQ(".lt-env-shade");
+    // (airLabel, not "label": that name is the Next/Back buttons' function above)
+    var stampW = envQ(".lt-stamp-w"), airLabel = envQ(".lt-env-label"), mark = envQ(".lt-mark");
+    var trail = scene.querySelector(".lt-trail-p"), trailR = scene.querySelector(".lt-trail-r");
+    var anims = [];
+    // one movement: kept (filled) at its end until the clean-up; back = played backwards; lead = the next one may
+    // start that long before this one ends. It also settles if the tab is hidden and the animation never runs.
+    var play = function (el, frames, ms, o) {
+      o = o || {};
+      var a = el.animate(frames, { duration: ms, delay: o.delay || 0, easing: o.ease || "cubic-bezier(.45, 0, .2, 1)", fill: "both",
+        direction: o.back ? "reverse" : "normal" });
+      anims.push(a);
+      var end = (o.delay || 0) + ms;
+      return Promise.race([o.lead ? wait(end - o.lead) : a.finished, wait(end + 600)]).catch(function () { /* cancelled */ });
+    };
+    var sendClean = function () {
+      anims.forEach(function (a) { try { a.cancel(); } catch (err) { /* gone */ } });
+      anims = [];
+      var pk = envQ(".lt-pk");
+      if (pk) pk.remove();
+      root.classList.remove("sealing");
+      paper.style.visibility = env.style.cssText = pocket.style.zIndex = "";
+      trail.removeAttribute("d");
+      trailR.removeAttribute("d");
+    };
+    // the letter as panels where the paper stands, cut at its creases: each a copy of the paper showing its own part,
+    // the ones that fold over with a plain back. In two (n = 2): the bottom half folds up over the top one. In three:
+    // the bottom third folds up, then the top third down over it. [s0, s1]: the part that stays, the folded letter.
+    var packet = function (w, h, n) {
+      var cuts = n === 3 ? [["top", 0, Math.round(h / 3)], ["mid", Math.round(h / 3), Math.round(h * 2 / 3)], ["bot", Math.round(h * 2 / 3), h]]
+        : [["mid", 0, Math.round(h / 2)], ["bot", Math.round(h / 2), h]];
+      var pk = d.createElement("div");
+      pk.className = "lt-pk";
+      pk.style.width = w + "px";
+      pk.style.height = h + "px";
+      pk.innerHTML = '<div class="lt-pk-3">' + cuts.map(function (p) {
+        return '<div class="lt-pk-' + p[0] + '" style="top:' + p[1] + "px;height:" + (p[2] - p[1]) + 'px"><div class="lt-pk-front"><i class="lt-pk-sh"></i></div>' +
+          (p[0] === "mid" ? "" : '<div class="lt-pk-back"><i class="lt-pk-sh"></i></div>') + "</div>";
+      }).join("") + "</div>";
+      [].forEach.call(pk.querySelectorAll(".lt-pk-front"), function (f, i) {
+        var c = paper.cloneNode(true);
+        c.removeAttribute("aria-label");
+        // the boxes typed into (the agents' letter) become plain words in the copy, as written (a copy of a box keeps
+        // neither what was typed nor what was picked); the hidden robot box goes
+        var was = paper.querySelectorAll("input, select, textarea");
+        [].forEach.call(c.querySelectorAll("input, select, textarea"), function (x, j) {
+          var o = was[j];
+          if (!o || o.type === "checkbox" || o.type === "hidden") { x.remove(); return; }
+          var t = o.tagName === "SELECT" ? (o.value ? o.options[o.selectedIndex].text : "") : o.value;
+          var w = d.createElement("span");
+          w.className = o.className + (t ? "" : " empty");
+          if (o.tagName === "TEXTAREA") w.style.cssText = o.style.cssText;   // (the others: as wide as their words)
+          w.textContent = t || o.placeholder || (o.tagName === "SELECT" ? o.options[0].text : "");
+          x.parentNode.replaceChild(w, x);
+        });
+        [].forEach.call(c.querySelectorAll("[id]"), function (x) { x.removeAttribute("id"); });
+        [].forEach.call(c.querySelectorAll(".up, .on, .new"), function (x) { x.classList.remove("up", "on", "new"); });
+        c.style.cssText = "position:absolute;left:0;top:" + -cuts[i][1] + "px;width:" + w + "px;height:" + h + "px;margin:0;box-shadow:none;visibility:visible";
+        f.insertBefore(c, f.firstChild);
+      });
+      var mid = cuts.filter(function (p) { return p[0] === "mid"; })[0];
+      return { el: pk, top: pk.querySelector(".lt-pk-top"), bot: pk.querySelector(".lt-pk-bot"), s0: mid[1], s1: mid[2] };
+    };
+    var seal = function (ok) {
+      o.start();
+      var failed = function () { o.failed(); }, finish = function () { o.done(); };
+      if (calmMotion() || !Element.prototype.animate) { ok.then(finish, failed); return; }
+      var vw = d.documentElement.clientWidth, vh = window.innerHeight, phone = window.matchMedia("(max-width: 979px)").matches;
+      // the letter, where it stands now. It is folded in two or in three, whichever gives an envelope's shape (about
+      // 1.7 : 1): in two for the wide letter on a computer, in three for the tall one on a phone. From the middle of
+      // the screen on it keeps one size (k1): folded at that size, never shrinking, and the envelope is made to fit
+      // the folded letter, a little bigger than it, as a real one would be.
+      var pr = paper.getBoundingClientRect(), w = pr.width, h = pr.height;
+      var n = Math.abs(Math.log(w / (h / 2) / 1.7)) < Math.abs(Math.log(w / (h / 3) / 1.7)) ? 2 : 3;
+      var P = packet(w, h, n), pk = P.el, part = P.s1 - P.s0;
+      var k1 = Math.min(1, vw * (phone ? .8 : .86) / w, vh * (phone ? .66 : .8) / h, vh * .28 / part);
+      var fw = w * k1, fh = part * k1, Ew = Math.round(fw / .9), Eh = Math.round(fh / .88);
+      // where things stand: the envelope's place (ex, ey: its middle a little below the middle of the screen), the folded
+      // letter right over its opening, so it only has to slip down into it, and the whole letter where it folds
+      // (cyF: kept on the screen, below the top bar)
+      var ey = Math.round(vh * .57 - Eh / 2), fTop = ey - 2 - fh;
+      var cyF = fTop - P.s0 * k1 + h * k1 / 2;
+      if (cyF - h * k1 / 2 < 60) { cyF = 60 + h * k1 / 2; fTop = cyF - h * k1 / 2 + P.s0 * k1; ey = Math.round(fTop + fh + 2); }
+      var ex = Math.round((vw - Ew) / 2);
+      env.style.cssText = "left:" + ex + "px;top:" + ey + "px;width:" + Ew + "px;height:" + Eh + "px;--ew:" + Math.round(Math.min(Ew, Eh * 1.8)) + "px";
+      var pic = o.stamp(), from = o.from(), now = new Date();
+      var img = env.querySelector(".lt-stamp img");
+      if (pic && pic[0]) { img.src = pic[0]; if (pic[1]) img.style.objectPosition = pic[1]; }
+      env.querySelector(".lt-from-n").textContent = from[0];
+      env.querySelector(".lt-from-c").textContent = from[1];
+      env.querySelector(".lt-mark-d").textContent = now.getDate() + " " + MON[now.getMonth()];
+      env.querySelector(".lt-mark-y").textContent = now.getFullYear();
+      pk.style.left = (pr.left - ex) + "px";
+      pk.style.top = (pr.top - ey) + "px";
+      sideA.insertBefore(pk, pocket);
+      var tf = function (x, y, k) { return "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px) scale(" + k.toFixed(4) + ")"; };
+      // the letter's moves (in the envelope's frame, which is where it lives)
+      var cX = (vw - fw) / 2 - pr.left;
+      var yF = cyF - h * k1 / 2 - pr.top;                    // in the middle, where it folds (and, folded, over the opening)
+      var yIn = ey + Eh * .95 - P.s1 * k1 - pr.top;          // in the pocket
+      var centre = [{ transform: tf(0, 0, 1) }, { transform: tf(cX, yF, k1) }];
+      // (what steps aside: the trip letter's panel slides off; o.fade, the agents' button row, just fades)
+      var away = o.fade ? [{ opacity: 1 }, { opacity: 0 }] : phone ? [{ transform: "translateY(0)" }, { transform: "translateY(105%)" }]
+        : [{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(56px)", opacity: 0 }];
+      // every move eases in and out gently, and the next one starts a moment before the last has quite settled, so
+      // it flows rather than stopping and starting
+      var SOFT = "cubic-bezier(.42, .05, .26, 1)";
+      // a part of the letter turning on its crease (the bottom one up, the top one down over it), darker as it
+      // stands upright (its shadow follows on its own: .lt-pk's drop shadow takes the shape of what is shown)
+      var fold = function (p, up, back) {
+        var o = { back: back, ease: SOFT, lead: back ? 0 : 110 }, ms = 620;
+        return Promise.all([
+          play(p, [{ transform: "translateZ(0px) rotateX(0deg)" }, { transform: "translateZ(" + (up ? .6 : 1.2) + "px) rotateX(" + (up ? 180 : -180) + "deg)" }], ms, o),
+          play(p.querySelector(".lt-pk-front .lt-pk-sh"), [{ opacity: 0 }, { opacity: .18, offset: .5 }, { opacity: .3 }], ms, o),
+          play(p.querySelector(".lt-pk-back .lt-pk-sh"), [{ opacity: .3 }, { opacity: .12, offset: .5 }, { opacity: 0 }], ms, o)
+        ]);
+      };
+      // moves worked out frame by frame (t from 0 to 1, played evenly between the frames): where two parts must keep in
+      // step, or the move has a shape one easing curve can't give (a drop, a bounce, a snap)
+      var frames = function (n, f) { var out = []; for (var i = 0; i <= n; i++) { var k = f(i / n); k.offset = i / n; out.push(k); } return out; };
+      var easeOut = function (t) { t = Math.min(1, Math.max(0, t)); return 1 - Math.pow(1 - t, 3); };
+      // the envelope moved down dy and scaled; squash keeps its bottom edge where it is, as if it stood on something
+      var envT = function (dy, sx, sy) { return "translate(0px," + dy.toFixed(2) + "px) scale(" + sx.toFixed(4) + "," + sy.toFixed(4) + ")"; };
+      var squash = function (dy, sx, sy) { return envT(dy + (1 - sy) * Eh / 2, sx, sy); };
+      // they meet: the folded letter lifts a little, then drops, faster and faster, while the envelope comes up from
+      // the bottom of the screen, already open (its yellow lining showing). The envelope is in place just before the
+      // letter drops into its pocket. The letter lives in the envelope's frame, so its moves there are worked out
+      // against the envelope's, frame by frame.
+      var rise = vh - ey + Eh * .62 + 24, MEET = 1150, LIFT = Math.min(16, Eh * .07), drop = yIn - yF, met = [];
+      var envAt = function (t) { return rise * (1 - easeOut(t / .72)); };
+      var letterAt = function (t) {
+        if (t < .18) { var a = t / .18; return -LIFT * a * (2 - a); }
+        var u = (t - .18) / .82;
+        return -LIFT + (drop + LIFT) * Math.pow(u, 1.6);
+      };
+      var meet = function (back) {
+        var o = { back: back, ease: "linear" }, i0 = anims.length;
+        var done2 = Promise.all([
+          play(env, frames(30, function (t) { return { transform: "translateY(" + envAt(t).toFixed(1) + "px)" }; }), MEET, o),
+          play(pk, frames(30, function (t) { return { transform: tf(cX, yF + letterAt(t) - envAt(t), k1) }; }), MEET, o)
+        ].concat([envIn, pocket, flap, shade].map(function (el) { return play(el, [{ opacity: 1 }, { opacity: 1 }], MEET, o); }),
+          play(flap, [{ transform: "perspective(900px) rotateX(180deg)" }, { transform: "perspective(900px) rotateX(180deg)" }], MEET, o),
+          play(flapOut, [{ opacity: 0 }, { opacity: 0 }], MEET, o), play(flapIn, [{ opacity: 1 }, { opacity: 1 }], MEET, o)));
+        var made = anims.slice(i0);
+        if (!back) { met = made; return done2; }
+        // gone back down: the envelope's frame back in place (its parts hidden again), and the letter with it, so
+        // it unfolds and goes home from where it stands
+        return done2.then(function () { made.concat(met).forEach(function (x) { x.cancel(); }); });
+      };
+      // the catch: as the letter lands, the envelope gives a little under it, bounces up past its place and settles
+      // (the letter, inside it, with it), its shadow spreading as it goes down
+      var catchIt = function () {
+        var D = Eh * .045, ms = 560;
+        var k = [[0, 1, 1, 0, "cubic-bezier(.25, .8, .4, 1)"], [D, 1.016, .962, .26, "ease-in-out"], [-D * .32, .994, 1.01, .58, "ease-in-out"],
+          [D * .08, 1.002, .997, .82, "ease-in-out"], [0, 1, 1, 1]];
+        return Promise.all([
+          play(env, k.map(function (s) { var f = { transform: squash(s[0], s[1], s[2]), offset: s[3] }; if (s[4]) f.easing = s[4]; return f; }), ms, { ease: "linear", lead: 150 }),
+          play(shade, [{ transform: "scale(1)" }, { transform: "scale(1.08, 1.12)", offset: .26 }, { transform: "scale(.97)", offset: .58 }, { transform: "scale(1)" }],
+            ms, { ease: "ease-in-out", lead: 150 })
+        ]);
+      };
+      // the flap snaps shut: slowly at first, faster as it falls, and it bounces once off the letter. It is behind
+      // the letter while it stands open and over it once past upright, its yellow lining turning to its blue outside
+      // then; the envelope gives a little as it lands.
+      var SNAP = 640, HIT = .8;
+      var flapAt = function (t) { if (t < HIT) { var a = t / HIT; return 180 * (1 - a * a); } return 11 * Math.sin(Math.PI * (t - HIT) / (1 - HIT)); };
+      var close = function (back) {
+        var o = { back: back, ease: "linear" };
+        var all = [
+          play(flap, frames(26, function (t) { var a = flapAt(t); return { transform: "perspective(900px) rotateX(" + a.toFixed(1) + "deg)", zIndex: a > 90 ? 5 : 12 }; }), SNAP, o),
+          play(flapIn, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 1 : 0 }; }), SNAP, o),
+          play(flapOut, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 0 : 1 }; }), SNAP, o)
+        ];
+        if (!back) all.push(play(env, [{ transform: squash(0, 1, 1) }, { transform: squash(Eh * .014, 1.005, .986), offset: .35 }, { transform: squash(0, 1, 1) }],
+          280, { delay: SNAP * HIT - 20, ease: "ease-out" }));
+        return Promise.all(all);
+      };
+      root.classList.add("sealing");
+      paper.style.visibility = "hidden";
+      if (aside) play(aside, away, 480, { ease: SOFT });
+      var stopped = false;
+      play(pk, centre, 760, { ease: SOFT, lead: 120 })
+        .then(function () { return fold(P.bot, true); })
+        .then(function () { return P.top ? fold(P.top, false) : null; })
+        .then(function () { pocket.style.zIndex = "11"; return meet(); })
+        .then(function () { return catchIt(); })
+        .then(function () { return close(); })
+        .then(function () { return ok; })
+        .then(function () {
+          o.landed();
+          return turnOver().then(stampIt).then(flyOff).then(function () {
+            finish();
+            play(trail, [{ opacity: .6 }, { opacity: 0 }], 900, { ease: "ease-out" }).then(sendClean);
+          });
+        }, function () {
+          if (stopped) return;
+          stopped = true;
+          // it didn't go: everything runs back (the flap opens, the letter comes out, the envelope goes back down,
+          // the letter unfolds into its place), and the step panel returns with the message
+          return wait(250).then(function () { return close(true); })
+            .then(function () { return meet(true); })
+            .then(function () { pocket.style.zIndex = ""; return P.top ? fold(P.top, false, true) : null; })
+            .then(function () { return fold(P.bot, true, true); })
+            .then(function () { return Promise.all([play(pk, centre, 760, { back: true, ease: SOFT }), (aside ? play(aside, away, 480, { back: true, delay: 300, ease: SOFT }) : null)]); })
+            .then(function () { sendClean(); failed(); });
+        });
+      // the envelope turns over to its address side, lifting as it turns; it swings a little past and back, and
+      // gives a little as it lands
+      var turnOver = function () {
+        var ms = 900;
+        return Promise.all([
+          play(card, [{ transform: "perspective(1400px) rotateY(0deg)", easing: "cubic-bezier(.45, 0, .3, 1)" },
+            { transform: "perspective(1400px) rotateY(189deg)", offset: .8, easing: "ease-in-out" }, { transform: "perspective(1400px) rotateY(180deg)" }], ms, { ease: "linear" }),
+          play(env, [{ transform: envT(0, 1, 1), easing: "ease-out" }, { transform: envT(-18, 1.05, 1.05), offset: .45, easing: "ease-in" },
+            { transform: squash(2, 1.008, .985), offset: .84, easing: "ease-out" }, { transform: squash(0, 1, 1) }], ms, { ease: "linear" }),
+          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: .55, transform: "scale(.86)", offset: .45 }, { opacity: 1, transform: "scale(1.04)", offset: .84 },
+            { opacity: 1, transform: "scale(1)" }], ms, { ease: "ease-in-out" })
+        ]);
+      };
+      // the stamp is laid on, the airmail label pressed on, and the postmark comes down over the stamp's edge with a
+      // thump that presses the envelope down
+      var stampIt = function () {
+        return Promise.all([
+          play(stampW, [{ opacity: 0, transform: "translate(-6%, -24%) scale(1.5) rotate(-10deg)" }, { opacity: 1, transform: "translate(0%, 0%) scale(.97) rotate(3.5deg)", offset: .75 },
+            { opacity: 1, transform: "translate(0%, 0%) scale(1) rotate(3deg)" }], 560, { delay: 80, ease: SOFT }),
+          play(airLabel, [{ opacity: 0, transform: "scale(1.18) rotate(-3deg)" }, { opacity: 1, transform: "scale(.98) rotate(-1.5deg)", offset: .75 },
+            { opacity: 1, transform: "scale(1) rotate(-1.5deg)" }], 460, { delay: 420, ease: SOFT }),
+          // (the postmark sits in the stamp's wrapper, turned 3° with it: -10° here is -7° on the envelope)
+          play(mark, [{ opacity: 0, transform: "scale(1.35) rotate(-17deg)" }, { opacity: .95, transform: "scale(.96) rotate(-10deg)", offset: .6 },
+            { opacity: .85, transform: "scale(1) rotate(-10deg)" }], 520, { delay: 760, ease: SOFT }),
+          play(card, [{ transform: "perspective(1400px) rotateY(180deg) scale(1)" }, { transform: "perspective(1400px) rotateY(180deg) scale(.978)", offset: .4 },
+            { transform: "perspective(1400px) rotateY(180deg) scale(1)" }], 380, { delay: 1030, ease: SOFT })
+        ]).then(function () { return wait(260); });
+      };
+      // off it goes: it crouches, springs up stretched, and flies along a curve to the top corner, smaller and faster,
+      // fluttering a little, drawing its trail
+      var flyOff = function () {
+        var S = { x: ex + Ew / 2, y: ey + Eh / 2 }, E = { x: vw + Ew * .7, y: -Eh * 1.3 };
+        var C1 = { x: S.x + vw * .12, y: S.y - vh * .04 }, C2 = { x: S.x + vw * .3, y: Math.min(S.y, vh * .5) - vh * .6 };
+        var bz = function (t, a, b, c, e) { var u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * e; };
+        var path = "M" + S.x.toFixed(1) + " " + S.y.toFixed(1) + "C" + [C1, C2, E].map(function (p) { return p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
+        trail.setAttribute("d", path);
+        trailR.setAttribute("d", path);
+        var L = .2, ms = 1700;   // (the crouch takes the first fifth)
+        var go = [{ transform: "translate(0px,0px) rotate(0deg) scale(1,1)", opacity: 1, offset: 0, easing: "cubic-bezier(.3, 0, .5, 1)" },
+          { transform: "translate(0px," + (.05 * Eh + 6).toFixed(1) + "px) rotate(-1.5deg) scale(1.04,.9)", opacity: 1, offset: .13, easing: "cubic-bezier(.4, 0, .9, .6)" }];
+        var draw = [{ strokeDashoffset: 1, offset: 0 }, { strokeDashoffset: 1, offset: L }];
+        for (var i = 0, N = 22; i <= N; i++) {
+          var t = i / N, o = L + (1 - L) * Math.sqrt(t);   // (slow at first, faster as it goes)
+          var k = 1.02 - .7 * t, st = Math.exp(-t * 9);     // (stretched as it springs up, easing back to its shape)
+          go.push({ transform: "translate(" + (bz(t, S.x, C1.x, C2.x, E.x) - S.x).toFixed(1) + "px," + (bz(t, S.y, C1.y, C2.y, E.y) - S.y).toFixed(1) +
+            "px) rotate(" + (1 - 22 * t + 6 * Math.sin(3 * Math.PI * t) * (1 - t)).toFixed(2) + "deg) scale(" + (k * (1 - .05 * st)).toFixed(4) + "," +
+            (k * (1 + .07 * st)).toFixed(4) + ")", opacity: t > .82 ? (1 - t) / .18 : 1, offset: o });
+          if (i) draw.push({ strokeDashoffset: 1 - t, offset: o });
+        }
+        return Promise.all([
+          play(env, go, ms, { ease: "linear" }),
+          play(trailR, draw, ms, { ease: "linear" }),
+          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.1, 1)", offset: .13 }, { opacity: 0, transform: "scale(.6)", offset: .32 },
+            { opacity: 0, transform: "scale(.6)" }], ms, { ease: "linear" })
+        ]);
+      };
+    };
+    return { seal: seal, clean: sendClean };
   };
   d.querySelectorAll("form.plan-form").forEach(function (form) {
     var status = form.querySelector(".form-status"), button = form.querySelector("[type=submit]");
@@ -3810,14 +4108,23 @@
 
       var data = {};
       new FormData(form).forEach(function (v, k) { if (k !== "botcheck" && v !== "") data[k] = v; });
-      data.subject = (form.getAttribute("data-subject") || "Website enquiry") + (data.name ? " – " + data.name : "");
+      // fields the inquiry box doesn't keep on their own (the agent form's agency, website…) go at the top of the
+      // message, one "Label: answer" line each (build.py agent_form, data-line)
+      var org = data.agency, lines = [];
+      form.querySelectorAll("[data-line]").forEach(function (el) {
+        if (data[el.name] == null) return;
+        lines.push(el.getAttribute("data-line") + ": " + String(data[el.name]).trim());
+        delete data[el.name];
+      });
+      if (lines.length) data.message = lines.join("\n") + (data.message ? "\n\n" + data.message : "");
+      data.subject = (form.getAttribute("data-subject") || "Website enquiry") + (org ? ": " + org : "") + (data.name ? " – " + data.name : "");
       data.from_name = "Sunbird website";
       data.page = location.href;
-      data.form = "Form";
+      data.form = form.getAttribute("data-form") || "Form";
       button.disabled = true;
       say("", "Sending…");
       sendInquiry(data).then(function () {
-        say("ok", "Thank you! We’ve received your request and will reply within 24 hours." +
+        say("ok", (form.getAttribute("data-thanks") || "Thank you! We’ve received your request and will reply within 24 hours.") +
           (sandbox ? " (Sandbox: this copy of the site is on your computer, so nothing was really sent.)" : ""));
         form.reset();
       }).catch(function () {
@@ -3834,7 +4141,7 @@
   // in the visit (the tour finder, the month question) and a draft of this letter are written in already. "Plan my
   // trip" links (/contact-us/#plan from another page of the site) open it full screen at once.
   (function () {
-    var lt = d.querySelector(".lt"), box = lt && lt.closest(".lt-box"), dataEl = lt && lt.querySelector(".lt-data");
+    var lt = d.querySelector(".lt:not(.al)"), box = lt && lt.closest(".lt-box"), dataEl = lt && lt.querySelector(".lt-data");
     if (!lt || !box || !dataEl) return;
     var data;
     try { data = JSON.parse(dataEl.textContent); } catch (err) { return; }
@@ -4772,277 +5079,24 @@
       dots.forEach(function (dot) { dot.className = "done"; });
       done.focus({ preventScroll: true });
     };
-    // ---- the send-off. It plays on a layer over the whole letter (scene), while the step panel steps aside, so the
-    // envelope is the one thing to look at: the letter (a copy of the paper cut in thirds) comes to the middle and
-    // folds, writing and all; it drops as the airmail envelope comes up, the envelope catches it with a little bounce
-    // and the flap snaps shut. Once the letter has really gone, the envelope turns over to its address side, is stamped and
-    // postmarked, and flies off along a curve, leaving a dotted airmail trail. If it doesn't go through, it all runs
-    // back: the flap opens, the letter comes out, unfolds and goes back to its place.
-    var scene = d.createElement("div");
-    scene.className = "lt-scene";
-    scene.setAttribute("aria-hidden", "true");
-    scene.innerHTML = '<svg class="lt-trail"><defs><mask id="lt-trail-m" maskUnits="userSpaceOnUse" x="-50%" y="-50%" width="200%" height="200%">' +
-      '<path class="lt-trail-r" pathLength="1"/></mask></defs><path class="lt-trail-p" mask="url(#lt-trail-m)"/></svg>';
-    scene.appendChild(env);
-    lt.appendChild(scene);
-    var envQ = function (sel) { return env.querySelector(sel); };
-    var card = envQ(".lt-env-card"), sideA = envQ(".lt-env-a"), envIn = envQ(".lt-env-in"), flap = envQ(".lt-env-flap");
-    var flapIn = envQ(".lt-flap-in"), flapOut = envQ(".lt-flap-out"), pocket = envQ(".lt-env-pocket"), shade = envQ(".lt-env-shade");
-    // (airLabel, not "label": that name is the Next/Back buttons' function above)
-    var stampW = envQ(".lt-stamp-w"), airLabel = envQ(".lt-env-label"), mark = envQ(".lt-mark");
-    var trail = scene.querySelector(".lt-trail-p"), trailR = scene.querySelector(".lt-trail-r");
-    var anims = [];
-    // one movement: kept (filled) at its end until the clean-up; back = played backwards; lead = the next one may
-    // start that long before this one ends. It also settles if the tab is hidden and the animation never runs.
-    var play = function (el, frames, ms, o) {
-      o = o || {};
-      var a = el.animate(frames, { duration: ms, delay: o.delay || 0, easing: o.ease || "cubic-bezier(.45, 0, .2, 1)", fill: "both",
-        direction: o.back ? "reverse" : "normal" });
-      anims.push(a);
-      var end = (o.delay || 0) + ms;
-      return Promise.race([o.lead ? wait(end - o.lead) : a.finished, wait(end + 600)]).catch(function () { /* cancelled */ });
-    };
-    var sendClean = function () {
-      anims.forEach(function (a) { try { a.cancel(); } catch (err) { /* gone */ } });
-      anims = [];
-      var pk = envQ(".lt-pk");
-      if (pk) pk.remove();
-      lt.classList.remove("sealing");
-      paper.style.visibility = env.style.cssText = pocket.style.zIndex = "";
-      trail.removeAttribute("d");
-      trailR.removeAttribute("d");
-    };
-    // the letter as panels where the paper stands, cut at its creases: each a copy of the paper showing its own part,
-    // the ones that fold over with a plain back. In two (n = 2): the bottom half folds up over the top one. In three:
-    // the bottom third folds up, then the top third down over it. [s0, s1]: the part that stays, the folded letter.
-    var packet = function (w, h, n) {
-      var cuts = n === 3 ? [["top", 0, Math.round(h / 3)], ["mid", Math.round(h / 3), Math.round(h * 2 / 3)], ["bot", Math.round(h * 2 / 3), h]]
-        : [["mid", 0, Math.round(h / 2)], ["bot", Math.round(h / 2), h]];
-      var pk = d.createElement("div");
-      pk.className = "lt-pk";
-      pk.style.width = w + "px";
-      pk.style.height = h + "px";
-      pk.innerHTML = '<div class="lt-pk-3">' + cuts.map(function (p) {
-        return '<div class="lt-pk-' + p[0] + '" style="top:' + p[1] + "px;height:" + (p[2] - p[1]) + 'px"><div class="lt-pk-front"><i class="lt-pk-sh"></i></div>' +
-          (p[0] === "mid" ? "" : '<div class="lt-pk-back"><i class="lt-pk-sh"></i></div>') + "</div>";
-      }).join("") + "</div>";
-      [].forEach.call(pk.querySelectorAll(".lt-pk-front"), function (f, i) {
-        var c = paper.cloneNode(true);
-        c.removeAttribute("aria-label");
-        [].forEach.call(c.querySelectorAll("input"), function (x) { x.remove(); });
-        [].forEach.call(c.querySelectorAll("[id]"), function (x) { x.removeAttribute("id"); });
-        [].forEach.call(c.querySelectorAll(".up, .on, .new"), function (x) { x.classList.remove("up", "on", "new"); });
-        c.style.cssText = "position:absolute;left:0;top:" + -cuts[i][1] + "px;width:" + w + "px;height:" + h + "px;margin:0;box-shadow:none;visibility:visible";
-        f.insertBefore(c, f.firstChild);
-      });
-      var mid = cuts.filter(function (p) { return p[0] === "mid"; })[0];
-      return { el: pk, top: pk.querySelector(".lt-pk-top"), bot: pk.querySelector(".lt-pk-bot"), s0: mid[1], s1: mid[2] };
-    };
-    var seal = function (ok) {
-      busy = true;
-      closeBtn.disabled = true;
-      var failed = function () {
+    // ---- the send-off (sendOff, above: the trip letter shares it with the travel agents' letter)
+    var sender = sendOff({ root: lt, paper: paper, env: env, aside: sheet,
+      from: function () { return [s.name.trim(), s.country.trim()]; },
+      stamp: function () {
+        var pic = data.photos && (data.photos[s.love[0]] || data.photos.history || data.photos[words[0]]);
+        return pic && pic[0] ? [base + pic[0], pic[1]] : null;
+      },
+      start: function () { busy = true; closeBtn.disabled = true; },
+      failed: function () {
         busy = false;
         closeBtn.disabled = false;
         sendBtn.disabled = false;
         say("err", "Sorry, your letter didn’t go through. " + contactHtml());
-      };
-      if (calmMotion() || !Element.prototype.animate) { ok.then(finish, failed); return; }
-      var vw = d.documentElement.clientWidth, vh = window.innerHeight, phone = mobile();
-      // the letter, where it stands now. It is folded in two or in three, whichever gives an envelope's shape (about
-      // 1.7 : 1): in two for the wide letter on a computer, in three for the tall one on a phone. From the middle of
-      // the screen on it keeps one size (k1): folded at that size, never shrinking, and the envelope is made to fit
-      // the folded letter, a little bigger than it, as a real one would be.
-      var pr = paper.getBoundingClientRect(), w = pr.width, h = pr.height;
-      var n = Math.abs(Math.log(w / (h / 2) / 1.7)) < Math.abs(Math.log(w / (h / 3) / 1.7)) ? 2 : 3;
-      var P = packet(w, h, n), pk = P.el, part = P.s1 - P.s0;
-      var k1 = Math.min(1, vw * (phone ? .8 : .86) / w, vh * (phone ? .66 : .8) / h, vh * .28 / part);
-      var fw = w * k1, fh = part * k1, Ew = Math.round(fw / .9), Eh = Math.round(fh / .88);
-      // where things stand: the envelope's place (ex, ey: its middle a little below the middle of the screen), the folded
-      // letter right over its opening, so it only has to slip down into it, and the whole letter where it folds
-      // (cyF: kept on the screen, below the top bar)
-      var ey = Math.round(vh * .57 - Eh / 2), fTop = ey - 2 - fh;
-      var cyF = fTop - P.s0 * k1 + h * k1 / 2;
-      if (cyF - h * k1 / 2 < 60) { cyF = 60 + h * k1 / 2; fTop = cyF - h * k1 / 2 + P.s0 * k1; ey = Math.round(fTop + fh + 2); }
-      var ex = Math.round((vw - Ew) / 2);
-      env.style.cssText = "left:" + ex + "px;top:" + ey + "px;width:" + Ew + "px;height:" + Eh + "px;--ew:" + Math.round(Math.min(Ew, Eh * 1.8)) + "px";
-      var pic = data.photos && (data.photos[s.love[0]] || data.photos.history || data.photos[words[0]]);
-      var img = env.querySelector(".lt-stamp img");
-      if (pic && pic[0]) { img.src = base + pic[0]; if (pic[1]) img.style.objectPosition = pic[1]; }
-      env.querySelector(".lt-from-n").textContent = s.name.trim();
-      env.querySelector(".lt-from-c").textContent = s.country.trim();
-      env.querySelector(".lt-mark-d").textContent = today.getDate() + " " + M[today.getMonth()].slice(0, 3).toUpperCase();
-      env.querySelector(".lt-mark-y").textContent = today.getFullYear();
-      pk.style.left = (pr.left - ex) + "px";
-      pk.style.top = (pr.top - ey) + "px";
-      sideA.insertBefore(pk, pocket);
-      var tf = function (x, y, k) { return "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px) scale(" + k.toFixed(4) + ")"; };
-      // the letter's moves (in the envelope's frame, which is where it lives)
-      var cX = (vw - fw) / 2 - pr.left;
-      var yF = cyF - h * k1 / 2 - pr.top;                    // in the middle, where it folds (and, folded, over the opening)
-      var yIn = ey + Eh * .95 - P.s1 * k1 - pr.top;          // in the pocket
-      var centre = [{ transform: tf(0, 0, 1) }, { transform: tf(cX, yF, k1) }];
-      var away = phone ? [{ transform: "translateY(0)" }, { transform: "translateY(105%)" }]
-        : [{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(56px)", opacity: 0 }];
-      // every move eases in and out gently, and the next one starts a moment before the last has quite settled, so
-      // it flows rather than stopping and starting
-      var SOFT = "cubic-bezier(.42, .05, .26, 1)";
-      // a part of the letter turning on its crease (the bottom one up, the top one down over it), darker as it
-      // stands upright (its shadow follows on its own: .lt-pk's drop shadow takes the shape of what is shown)
-      var fold = function (p, up, back) {
-        var o = { back: back, ease: SOFT, lead: back ? 0 : 110 }, ms = 620;
-        return Promise.all([
-          play(p, [{ transform: "translateZ(0px) rotateX(0deg)" }, { transform: "translateZ(" + (up ? .6 : 1.2) + "px) rotateX(" + (up ? 180 : -180) + "deg)" }], ms, o),
-          play(p.querySelector(".lt-pk-front .lt-pk-sh"), [{ opacity: 0 }, { opacity: .18, offset: .5 }, { opacity: .3 }], ms, o),
-          play(p.querySelector(".lt-pk-back .lt-pk-sh"), [{ opacity: .3 }, { opacity: .12, offset: .5 }, { opacity: 0 }], ms, o)
-        ]);
-      };
-      // moves worked out frame by frame (t from 0 to 1, played evenly between the frames): where two parts must keep in
-      // step, or the move has a shape one easing curve can't give (a drop, a bounce, a snap)
-      var frames = function (n, f) { var out = []; for (var i = 0; i <= n; i++) { var k = f(i / n); k.offset = i / n; out.push(k); } return out; };
-      var easeOut = function (t) { t = Math.min(1, Math.max(0, t)); return 1 - Math.pow(1 - t, 3); };
-      // the envelope moved down dy and scaled; squash keeps its bottom edge where it is, as if it stood on something
-      var envT = function (dy, sx, sy) { return "translate(0px," + dy.toFixed(2) + "px) scale(" + sx.toFixed(4) + "," + sy.toFixed(4) + ")"; };
-      var squash = function (dy, sx, sy) { return envT(dy + (1 - sy) * Eh / 2, sx, sy); };
-      // they meet: the folded letter lifts a little, then drops, faster and faster, while the envelope comes up from
-      // the bottom of the screen, already open (its yellow lining showing). The envelope is in place just before the
-      // letter drops into its pocket. The letter lives in the envelope's frame, so its moves there are worked out
-      // against the envelope's, frame by frame.
-      var rise = vh - ey + Eh * .62 + 24, MEET = 1150, LIFT = Math.min(16, Eh * .07), drop = yIn - yF, met = [];
-      var envAt = function (t) { return rise * (1 - easeOut(t / .72)); };
-      var letterAt = function (t) {
-        if (t < .18) { var a = t / .18; return -LIFT * a * (2 - a); }
-        var u = (t - .18) / .82;
-        return -LIFT + (drop + LIFT) * Math.pow(u, 1.6);
-      };
-      var meet = function (back) {
-        var o = { back: back, ease: "linear" }, i0 = anims.length;
-        var done2 = Promise.all([
-          play(env, frames(30, function (t) { return { transform: "translateY(" + envAt(t).toFixed(1) + "px)" }; }), MEET, o),
-          play(pk, frames(30, function (t) { return { transform: tf(cX, yF + letterAt(t) - envAt(t), k1) }; }), MEET, o)
-        ].concat([envIn, pocket, flap, shade].map(function (el) { return play(el, [{ opacity: 1 }, { opacity: 1 }], MEET, o); }),
-          play(flap, [{ transform: "perspective(900px) rotateX(180deg)" }, { transform: "perspective(900px) rotateX(180deg)" }], MEET, o),
-          play(flapOut, [{ opacity: 0 }, { opacity: 0 }], MEET, o), play(flapIn, [{ opacity: 1 }, { opacity: 1 }], MEET, o)));
-        var made = anims.slice(i0);
-        if (!back) { met = made; return done2; }
-        // gone back down: the envelope's frame back in place (its parts hidden again), and the letter with it, so
-        // it unfolds and goes home from where it stands
-        return done2.then(function () { made.concat(met).forEach(function (x) { x.cancel(); }); });
-      };
-      // the catch: as the letter lands, the envelope gives a little under it, bounces up past its place and settles
-      // (the letter, inside it, with it), its shadow spreading as it goes down
-      var catchIt = function () {
-        var D = Eh * .045, ms = 560;
-        var k = [[0, 1, 1, 0, "cubic-bezier(.25, .8, .4, 1)"], [D, 1.016, .962, .26, "ease-in-out"], [-D * .32, .994, 1.01, .58, "ease-in-out"],
-          [D * .08, 1.002, .997, .82, "ease-in-out"], [0, 1, 1, 1]];
-        return Promise.all([
-          play(env, k.map(function (s) { var f = { transform: squash(s[0], s[1], s[2]), offset: s[3] }; if (s[4]) f.easing = s[4]; return f; }), ms, { ease: "linear", lead: 150 }),
-          play(shade, [{ transform: "scale(1)" }, { transform: "scale(1.08, 1.12)", offset: .26 }, { transform: "scale(.97)", offset: .58 }, { transform: "scale(1)" }],
-            ms, { ease: "ease-in-out", lead: 150 })
-        ]);
-      };
-      // the flap snaps shut: slowly at first, faster as it falls, and it bounces once off the letter. It is behind
-      // the letter while it stands open and over it once past upright, its yellow lining turning to its blue outside
-      // then; the envelope gives a little as it lands.
-      var SNAP = 640, HIT = .8;
-      var flapAt = function (t) { if (t < HIT) { var a = t / HIT; return 180 * (1 - a * a); } return 11 * Math.sin(Math.PI * (t - HIT) / (1 - HIT)); };
-      var close = function (back) {
-        var o = { back: back, ease: "linear" };
-        var all = [
-          play(flap, frames(26, function (t) { var a = flapAt(t); return { transform: "perspective(900px) rotateX(" + a.toFixed(1) + "deg)", zIndex: a > 90 ? 5 : 12 }; }), SNAP, o),
-          play(flapIn, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 1 : 0 }; }), SNAP, o),
-          play(flapOut, frames(26, function (t) { return { opacity: flapAt(t) > 90 ? 0 : 1 }; }), SNAP, o)
-        ];
-        if (!back) all.push(play(env, [{ transform: squash(0, 1, 1) }, { transform: squash(Eh * .014, 1.005, .986), offset: .35 }, { transform: squash(0, 1, 1) }],
-          280, { delay: SNAP * HIT - 20, ease: "ease-out" }));
-        return Promise.all(all);
-      };
-      lt.classList.add("sealing");
-      paper.style.visibility = "hidden";
-      play(sheet, away, 480, { ease: SOFT });
-      var stopped = false;
-      play(pk, centre, 760, { ease: SOFT, lead: 120 })
-        .then(function () { return fold(P.bot, true); })
-        .then(function () { return P.top ? fold(P.top, false) : null; })
-        .then(function () { pocket.style.zIndex = "11"; return meet(); })
-        .then(function () { return catchIt(); })
-        .then(function () { return close(); })
-        .then(function () { return ok; })
-        .then(function () {
-          say("", "");
-          return turnOver().then(stampIt).then(flyOff).then(function () {
-            finish();
-            play(trail, [{ opacity: .6 }, { opacity: 0 }], 900, { ease: "ease-out" }).then(sendClean);
-          });
-        }, function () {
-          if (stopped) return;
-          stopped = true;
-          // it didn't go: everything runs back (the flap opens, the letter comes out, the envelope goes back down,
-          // the letter unfolds into its place), and the step panel returns with the message
-          return wait(250).then(function () { return close(true); })
-            .then(function () { return meet(true); })
-            .then(function () { pocket.style.zIndex = ""; return P.top ? fold(P.top, false, true) : null; })
-            .then(function () { return fold(P.bot, true, true); })
-            .then(function () { return Promise.all([play(pk, centre, 760, { back: true, ease: SOFT }), play(sheet, away, 480, { back: true, delay: 300, ease: SOFT })]); })
-            .then(function () { sendClean(); failed(); });
-        });
-      // the envelope turns over to its address side, lifting as it turns; it swings a little past and back, and
-      // gives a little as it lands
-      var turnOver = function () {
-        var ms = 900;
-        return Promise.all([
-          play(card, [{ transform: "perspective(1400px) rotateY(0deg)", easing: "cubic-bezier(.45, 0, .3, 1)" },
-            { transform: "perspective(1400px) rotateY(189deg)", offset: .8, easing: "ease-in-out" }, { transform: "perspective(1400px) rotateY(180deg)" }], ms, { ease: "linear" }),
-          play(env, [{ transform: envT(0, 1, 1), easing: "ease-out" }, { transform: envT(-18, 1.05, 1.05), offset: .45, easing: "ease-in" },
-            { transform: squash(2, 1.008, .985), offset: .84, easing: "ease-out" }, { transform: squash(0, 1, 1) }], ms, { ease: "linear" }),
-          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: .55, transform: "scale(.86)", offset: .45 }, { opacity: 1, transform: "scale(1.04)", offset: .84 },
-            { opacity: 1, transform: "scale(1)" }], ms, { ease: "ease-in-out" })
-        ]);
-      };
-      // the stamp is laid on, the airmail label pressed on, and the postmark comes down over the stamp's edge with a
-      // thump that presses the envelope down
-      var stampIt = function () {
-        return Promise.all([
-          play(stampW, [{ opacity: 0, transform: "translate(-6%, -24%) scale(1.5) rotate(-10deg)" }, { opacity: 1, transform: "translate(0%, 0%) scale(.97) rotate(3.5deg)", offset: .75 },
-            { opacity: 1, transform: "translate(0%, 0%) scale(1) rotate(3deg)" }], 560, { delay: 80, ease: SOFT }),
-          play(airLabel, [{ opacity: 0, transform: "scale(1.18) rotate(-3deg)" }, { opacity: 1, transform: "scale(.98) rotate(-1.5deg)", offset: .75 },
-            { opacity: 1, transform: "scale(1) rotate(-1.5deg)" }], 460, { delay: 420, ease: SOFT }),
-          // (the postmark sits in the stamp's wrapper, turned 3° with it: -10° here is -7° on the envelope)
-          play(mark, [{ opacity: 0, transform: "scale(1.35) rotate(-17deg)" }, { opacity: .95, transform: "scale(.96) rotate(-10deg)", offset: .6 },
-            { opacity: .85, transform: "scale(1) rotate(-10deg)" }], 520, { delay: 760, ease: SOFT }),
-          play(card, [{ transform: "perspective(1400px) rotateY(180deg) scale(1)" }, { transform: "perspective(1400px) rotateY(180deg) scale(.978)", offset: .4 },
-            { transform: "perspective(1400px) rotateY(180deg) scale(1)" }], 380, { delay: 1030, ease: SOFT })
-        ]).then(function () { return wait(260); });
-      };
-      // off it goes: it crouches, springs up stretched, and flies along a curve to the top corner, smaller and faster,
-      // fluttering a little, drawing its trail
-      var flyOff = function () {
-        var S = { x: ex + Ew / 2, y: ey + Eh / 2 }, E = { x: vw + Ew * .7, y: -Eh * 1.3 };
-        var C1 = { x: S.x + vw * .12, y: S.y - vh * .04 }, C2 = { x: S.x + vw * .3, y: Math.min(S.y, vh * .5) - vh * .6 };
-        var bz = function (t, a, b, c, e) { var u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * e; };
-        var path = "M" + S.x.toFixed(1) + " " + S.y.toFixed(1) + "C" + [C1, C2, E].map(function (p) { return p.x.toFixed(1) + " " + p.y.toFixed(1); }).join(" ");
-        trail.setAttribute("d", path);
-        trailR.setAttribute("d", path);
-        var L = .2, ms = 1700;   // (the crouch takes the first fifth)
-        var go = [{ transform: "translate(0px,0px) rotate(0deg) scale(1,1)", opacity: 1, offset: 0, easing: "cubic-bezier(.3, 0, .5, 1)" },
-          { transform: "translate(0px," + (.05 * Eh + 6).toFixed(1) + "px) rotate(-1.5deg) scale(1.04,.9)", opacity: 1, offset: .13, easing: "cubic-bezier(.4, 0, .9, .6)" }];
-        var draw = [{ strokeDashoffset: 1, offset: 0 }, { strokeDashoffset: 1, offset: L }];
-        for (var i = 0, N = 22; i <= N; i++) {
-          var t = i / N, o = L + (1 - L) * Math.sqrt(t);   // (slow at first, faster as it goes)
-          var k = 1.02 - .7 * t, st = Math.exp(-t * 9);     // (stretched as it springs up, easing back to its shape)
-          go.push({ transform: "translate(" + (bz(t, S.x, C1.x, C2.x, E.x) - S.x).toFixed(1) + "px," + (bz(t, S.y, C1.y, C2.y, E.y) - S.y).toFixed(1) +
-            "px) rotate(" + (1 - 22 * t + 6 * Math.sin(3 * Math.PI * t) * (1 - t)).toFixed(2) + "deg) scale(" + (k * (1 - .05 * st)).toFixed(4) + "," +
-            (k * (1 + .07 * st)).toFixed(4) + ")", opacity: t > .82 ? (1 - t) / .18 : 1, offset: o });
-          if (i) draw.push({ strokeDashoffset: 1 - t, offset: o });
-        }
-        return Promise.all([
-          play(env, go, ms, { ease: "linear" }),
-          play(trailR, draw, ms, { ease: "linear" }),
-          play(shade, [{ opacity: 1, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.1, 1)", offset: .13 }, { opacity: 0, transform: "scale(.6)", offset: .32 },
-            { opacity: 0, transform: "scale(.6)" }], ms, { ease: "linear" })
-        ]);
-      };
-    };
+      },
+      landed: function () { say("", ""); },
+      done: function () { finish(); }
+    });
+    var seal = sender.seal, sendClean = sender.clean;
     sendBtn.addEventListener("click", function () {
       if (busy) return;
       // a letter can't go without an email and a name: the step that still needs one opens
@@ -5122,6 +5176,195 @@
     var inSite = false;
     try { inSite = !!d.referrer && new URL(d.referrer).origin === location.origin; } catch (err) { inSite = false; }
     if (location.hash === "#plan" && inSite) { fromPage = true; openFull(null, false); }
+  })();
+
+  // ---- the travel agents' letter ({{agent-letter}} on /travel-agents/, build.py agent_letter): typed straight into
+  // its blue words on the page (inputs and two short lists, each as wide as what's in it), kept as a draft for the
+  // visit. "Seal and send" checks the four it can't go without (agency, country, email, name), then folds it into the
+  // airmail envelope (sendOff) while it is sent like the plain agent form: form "Agent form" (the admin's "Travel
+  // agents", never a Google Ads lead), with the agency, website, licence, travellers a year and trips at the top of
+  // the message and the P.S. under them. "Prefer a plain form?" takes what is written over to the plain form.
+  (function () {
+    var lt = d.querySelector(".lt.al"), box = lt && lt.closest(".lt-box");
+    if (!lt || !box) return;
+    var q$ = function (sel) { return lt.querySelector(sel); };
+    var paper = q$(".lt-paper"), env = q$(".lt-env"), foot = q$(".lt-foot"), tip = q$(".lt-tip"), mainEl = q$(".lt-main");
+    var sendBtn = q$(".lt-send"), status = q$(".lt-status"), done = q$(".lt-done"), hp = q$("[name=botcheck]");
+    var plain = box.querySelector(".lt-plain"), fields = [].slice.call(lt.querySelectorAll(".al-b"));
+    if (!paper || !env || !foot || !mainEl || !sendBtn || !status || !done || !plain || !fields.length) return;
+    var F = {};
+    fields.forEach(function (el) { F[el.name] = el; });
+    var val = function (n) { return F[n] ? F[n].value.trim() : ""; };
+    var NEED = { agency: "your agency’s name", country: "your country", email: "your email", name: "your name" };
+    var emailOk = function (v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); };
+    var say = function (cls, htmlText) { status.className = "lt-status " + cls; status.innerHTML = htmlText; };
+    var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var andList = function (a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; };
+    var KEY = "sbAgentLetter";
+
+    // each blank as wide as what is in it (or its grey words while empty), never wider than its line (site.css max-width);
+    // the P.S. grows downwards instead
+    var ruler = d.createElement("canvas").getContext("2d");
+    var size = function (el) {
+      el.classList.toggle("empty", !el.value);
+      if (el.tagName === "TEXTAREA") { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; return; }
+      var cs = getComputedStyle(el);
+      ruler.font = (el.value ? cs.fontStyle : "italic") + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      var t = el.tagName === "SELECT" ? el.options[el.selectedIndex].text : el.value || el.placeholder;
+      var edge = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+      el.style.width = Math.ceil(ruler.measureText(t).width + edge + 3) + "px";
+    };
+    var sizeAll = function () { fields.forEach(size); };
+
+    // the country blank suggests countries as you type (their English names, from the browser); any other is fine too
+    var list = d.getElementById("al-countries");
+    try {
+      var dn = new Intl.DisplayNames(["en"], { type: "region" }), names = [];
+      ("AE AR AT AU BD BE BG BH BR CA CH CL CN CY CZ DE DK EE EG ES FI FR GB GR HK HR HU ID IE IL IN IS IT JO JP KE KR " +
+        "KW KZ LB LK LT LU LV MA MT MU MV MX MY NG NL NO NZ OM PH PK PL PT QA RO RS RU SA SE SG SI SK TH TR TW UA US UZ VN ZA")
+        .split(" ").forEach(function (c) { var n = dn.of(c); if (n && n !== c) names.push(n); });
+      names.sort().forEach(function (n) { var o = d.createElement("option"); o.value = n; list.appendChild(o); });
+    } catch (err) { /* an old browser: typed */ }
+
+    // a draft for the visit, so the letter is still written after a look at another page
+    var keep = function () {
+      var o = {};
+      fields.forEach(function (el) { if (el.value) o[el.name] = el.value; });
+      try { sessionStorage.setItem(KEY, JSON.stringify(o)); } catch (err) { /* not kept */ }
+    };
+    try {
+      var o = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (o) fields.forEach(function (el) {
+        var v = o[el.name];
+        if (typeof v !== "string") return;
+        if (el.tagName !== "SELECT") el.value = v.slice(0, 2000);
+        else if ([].some.call(el.options, function (x) { return x.value === v; })) el.value = v;
+      });
+    } catch (err) { /* start empty */ }
+    lt.addEventListener("input", function (e) {
+      if (!e.target.classList.contains("al-b")) return;
+      size(e.target);
+      e.target.classList.remove("bad");
+      keep();
+    });
+    lt.addEventListener("change", function (e) { if (e.target.tagName === "SELECT") { size(e.target); keep(); } });
+    // Enter goes on to the next blank (in the P.S. it starts a new line)
+    lt.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || !e.target.classList.contains("al-b") || e.target.tagName === "TEXTAREA") return;
+      e.preventDefault();
+      var next = fields[fields.indexOf(e.target) + 1];
+      (next || sendBtn).focus();
+    });
+
+    // ---- sending
+    var busy = false, demo = false;
+    var finish = function () {
+      busy = false;
+      var first = val("name").split(/\s+/)[0];
+      try { sessionStorage.removeItem(KEY); } catch (err) { /* nothing kept */ }
+      done.querySelector(".lt-done-t").textContent = (first ? "Thank you, " + first + ". " : "Thank you. ") + "Your letter is on its way.";
+      done.querySelector(".lt-done-s").textContent = "We’ll write back to " + val("email") + " soon.";
+      if (demo && !done.querySelector(".lt-demo")) {
+        var note = d.createElement("p");
+        note.className = "lt-demo";
+        note.textContent = sandbox
+          ? "Sandbox: this letter wasn’t really sent. Copies of the site on your computer never send letters, so test as often as you like."
+          : "Preview only: this letter wasn’t really sent, because sending isn’t switched on yet.";
+        done.insertBefore(note, done.querySelector(".lt-done-btns"));
+      }
+      // their stamp, kept from the envelope (when it flew: not with reduced motion)
+      var stamp = done.querySelector(".lt-done-stamp"), stampImg = env.querySelector(".lt-stamp img");
+      if (stamp) {
+        stamp.hidden = calmMotion() || !stampImg.getAttribute("src");
+        var img = stamp.querySelector("img");
+        img.src = stampImg.src;
+        img.style.objectPosition = stampImg.style.objectPosition;
+      }
+      mainEl.hidden = foot.hidden = true;
+      if (tip) tip.hidden = true;
+      done.hidden = false;
+      say("", "");
+      done.focus({ preventScroll: true });
+      done.scrollIntoView({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
+    };
+    var sender = sendOff({ root: lt, paper: paper, env: env, aside: foot, fade: true,
+      from: function () { return [val("name"), val("country")]; },
+      stamp: function () { var src = lt.getAttribute("data-src"); return src ? [src, lt.getAttribute("data-focus")] : null; },
+      start: function () { busy = true; },
+      failed: function () {
+        busy = false;
+        sendBtn.disabled = false;
+        say("err", "Sorry, your letter didn’t go through. " + contactHtml());
+      },
+      landed: function () { say("", ""); },
+      done: finish
+    });
+    sendBtn.addEventListener("click", function () {
+      if (busy) return;
+      var missing = Object.keys(NEED).filter(function (n) { return !val(n) || (n === "email" && !emailOk(val(n))); });
+      fields.forEach(function (el) { el.classList.toggle("bad", missing.indexOf(el.name) >= 0); });
+      if (missing.length) {
+        say("err", missing.length === 1 && missing[0] === "email" && val("email") ? "That email doesn’t look quite right."
+          : "Please add " + andList(missing.map(function (n) { return NEED[n]; })) + ", so we know who to write back to.");
+        F[missing[0]].focus();
+        return;
+      }
+      say("", "");
+      var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname), noKey = !canSend();
+      if (noKey && !local && !(hp && hp.checked)) { say("err", "Sorry, sending letters isn’t switched on yet. " + contactHtml()); return; }
+      demo = noKey || sandbox;
+      // the inquiry box keeps only the fields it knows, so the agent's details head the message (as the plain form's do)
+      var lines = [["Agency", val("agency")], ["Website", val("website")], ["Licence / membership", val("licence")],
+        ["Travellers to Sri Lanka a year", val("volume")], ["Would like to work on", val("what")]]
+        .filter(function (x) { return x[1]; }).map(function (x) { return x[0] + ": " + x[1]; });
+      var payload = {
+        from_name: "Sunbird website", page: location.href, form: "Agent form",
+        subject: "Travel agent request: " + val("agency") + " – " + val("name"),
+        name: val("name"), email: val("email"), phone: val("phone"), country: val("country"),
+        message: lines.join("\n") + (val("ps") ? "\n\n" + val("ps") : "")
+      };
+      Object.keys(payload).forEach(function (k) { if (payload[k] === "") delete payload[k]; });
+      // (on a sandbox copy sendInquiry only pretends: see sandbox above)
+      var ok = noKey || (hp && hp.checked) ? wait(1400).then(function () { return true; }) : sendInquiry(payload);
+      ok.catch(function () { /* handled in the send-off */ });
+      sendBtn.disabled = true;
+      if (d.activeElement && d.activeElement.blur) d.activeElement.blur();   // (a phone's keyboard goes down)
+      say("", "Sealing your letter…");
+      sender.seal(ok);
+    });
+
+    // ---- the plain form, for anyone who prefers it: it takes over what the letter already says
+    var backP = plain.querySelector(".lt-back"), form = plain.querySelector(".plan-form");
+    q$(".lt-plain-on").addEventListener("click", function () {
+      if (form) {
+        var set = function (n, v) { if (form.elements[n] && v) form.elements[n].value = v; };
+        ["name", "agency", "email", "phone", "country", "website", "licence"].forEach(function (n) { set(n, val(n)); });
+        // (the plain list has "Not sure yet" before the same choices)
+        if (F.volume && F.volume.selectedIndex > 0 && form.elements.volume) form.elements.volume.selectedIndex = F.volume.selectedIndex + 1;
+        set("message", [val("what") ? "We’d like to work with you on " + val("what") + "." : "", val("ps")].filter(Boolean).join("\n\n"));
+      }
+      lt.hidden = true;
+      plain.hidden = false;
+      var f = form && form.querySelector("input:not(.hp)");
+      if (f) f.focus();
+    });
+    if (backP) backP.querySelector("button").addEventListener("click", function () {
+      plain.hidden = true;
+      lt.hidden = false;
+      lt.scrollIntoView({ block: "start" });
+      sizeAll();
+    });
+
+    lt.hidden = false;
+    plain.hidden = true;
+    if (backP) backP.hidden = false;
+    var today = new Date();
+    q$(".lt-date").textContent = today.getDate() + " " + today.toLocaleString("en-GB", { month: "long" }) + " " + today.getFullYear();
+    sizeAll();
+    // (again once the letter's own fonts are in, and when the screen changes size: the writing's size follows it)
+    if (d.fonts && d.fonts.ready) d.fonts.ready.then(sizeAll);
+    var resized = null;
+    window.addEventListener("resize", function () { clearTimeout(resized); resized = setTimeout(sizeAll, 150); });
   })();
 
   // ---- from a tour to a place and back. On a tour page, a click on a link to a destination (a place's name in a

@@ -2756,6 +2756,134 @@ class Builder:
             '<p class="form-status" role="status" aria-live="polite"></p></form>'
         ).format(subject=esc(subject), opts="".join(opts), wa=esc(self.s.get("whatsapp")))
 
+    # the agents' letter's two short lists (the plain agent form has the same travellers a year, with "Not sure yet")
+    AGENT_VOLUMES = ["up to 20", "about 20 to 100", "about 100 to 500", "more than 500"]
+    AGENT_TRIPS = ["tailor-made private tours", "small group tours", "MICE and incentive trips", "all kinds of trips"]
+
+    def agent_letter(self):
+        """{{agent-letter}}: the travel agents' request as a letter to us (/travel-agents/), typed straight into its
+        blue words on the page, all on one screen: their agency and country, how many travellers a year and what they'd
+        like to work on (two short lists), their website and licence, their email and number, a P.S. and their name.
+        "Seal and send" folds it into the same airmail envelope as the trip letter (site.js sendOff) and sends it like
+        the agent form (form "Agent form": the admin's "Travel agents", never a Google Ads lead). Without JavaScript, or
+        for anyone who prefers it, the plain agent form (agent_form()) is right underneath."""
+        def text(name, ph, label, kind="text", auto="", need=False, extra=""):
+            return ('<input class="al-b" name="{n}" type="{k}" placeholder="{ph}" aria-label="{lb}"{a}{r}{x}>'.format(
+                n=name, k=kind, ph=esc(ph), lb=esc(label), a=' autocomplete="%s"' % auto if auto else "",
+                r=" required" if need else "", x=extra))
+
+        def pick(name, ph, label, opts):
+            return ('<select class="al-b" name="{n}" aria-label="{lb}"><option value="">{ph}</option>{o}</select>'.format(
+                n=name, ph=esc(ph), lb=esc(label), o="".join("<option>%s</option>" % esc(v) for v in opts)))
+
+        b = {
+            "agency": text("agency", "your agency’s name", "Your agency’s name", auto="organization", need=True),
+            "country": text("country", "your country", "Your country", auto="country-name", need=True, extra=' list="al-countries"'),
+            "volume": pick("volume", "how many?", "How many travellers a year", self.AGENT_VOLUMES),
+            "what": pick("what", "what kind of trips?", "What you’d like to work on", self.AGENT_TRIPS),
+            "website": text("website", "your website", "Your website", auto="url", extra=' inputmode="url"'),
+            "licence": text("licence", "IATA, ABTA, ATOL…", "Your licence or membership"),
+            "email": text("email", "your email", "Your email", kind="email", auto="email", need=True),
+            "phone": text("phone", "your number", "Your WhatsApp number", kind="tel", auto="tel"),
+            "ps": '<textarea class="al-b al-ps" name="ps" rows="1" placeholder="anything you’d like to ask us" aria-label="Anything you’d like to ask us"></textarea>',
+            "name": text("name", "your name", "Your name", auto="name", need=True),
+        }
+        return (
+            # data-src: the stamp's photo (Sigiriya), for the envelope (site.js); data-src gets the base path too
+            '<div class="lt-box al-box">'
+            '<div class="lt al" hidden data-src="/img/tours/sigiriya.jpg" data-focus="50% 40%">'
+            # (no tip above it: step 1 just above says how it works)
+            '<div class="lt-main"><div class="lt-stage">'
+            '<article class="lt-paper" aria-label="Your letter to Sunbird Lanka Tours">'
+            '<header class="lt-head"><p class="lt-to">To Sunbird Lanka Tours<br>Sri Lanka</p><p class="lt-date"></p></header>'
+            '<div class="lt-body">'
+            '<p>Dear Sunbird team,</p>'
+            '<p>I’m writing from {agency} in {country}. We could send you {volume} travellers a year, '
+            'and we’d like to work with you on {what}.</p>'
+            '<p>You can find us at {website}, and we’re registered with {licence}.</p>'
+            '<p>Please write back to me at {email}, or WhatsApp me on {phone}.</p>'
+            '<p class="lt-ps"><span class="lt-ps-k">P.S.</span> {ps}</p>'
+            '<p class="lt-sign">Kind regards,<br><span class="lt-name">{name}</span></p>'
+            '<input type="checkbox" name="botcheck" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">'
+            '</div></article>'
+            '{envelope}</div></div>'
+            '<datalist id="al-countries"></datalist>'
+            '<div class="lt-foot"><button type="button" class="btn gold lt-send">Seal and send</button>'
+            '<p class="lt-note">Rather talk? <a href="https://wa.me/{wa}" target="_blank" rel="noopener">WhatsApp us</a> · '
+            '<button type="button" class="lt-plain-on">Prefer a plain form?</button></p></div>'
+            '<p class="lt-status" role="status" aria-live="polite"></p>'
+            '<div class="lt-done" hidden tabindex="-1">'
+            '<div class="lt-done-stamp" aria-hidden="true" hidden><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div></div>'
+            '<h3 class="lt-done-t">Your letter is on its way.</h3><p class="lt-done-s"></p>'
+            '<p class="lt-done-btns"><a class="btn" href="/tours/">See our tours</a></p>'
+            '</div>'
+            '</div>'
+            '<div class="lt-plain"><p class="lt-back" hidden><button type="button">Back to the letter</button></p>{form}</div>'
+            '</div>'
+        ).format(wa=esc(self.s.get("whatsapp")), envelope=self.letter_envelope(), form=self.agent_form(), **b)
+
+    def agent_form(self):
+        """{{agent-form}}: the travel agents' own form, on /travel-agents/. It goes to the same inquiry box as the
+        travellers' forms, marked "Agent form" (site.js). The box keeps only the fields it knows (worker FIELDS), so
+        site.js writes the agency, website, licence and travellers a year at the top of the message (each field's
+        data-line is its label there). The admin lists these under their own "Travel agents" button, and sending one
+        is not a Google Ads lead (the Ads campaign counts travellers)."""
+        vol = "".join("<option>%s</option>" % esc(v[0].upper() + v[1:]) for v in ["not sure yet"] + self.AGENT_VOLUMES)
+        return (
+            '<form class="plan-form agent-form" data-subject="Travel agent request" data-form="Agent form"'
+            ' data-thanks="Thank you! We’ve got your details, and one of our team will write to you soon." novalidate>'
+            '<div class="fgrid">'
+            '<label>Your name*<input name="name" required autocomplete="name"></label>'
+            '<label>Agency or company*<input name="agency" required autocomplete="organization" data-line="Agency"></label>'
+            '<label>Email*<input type="email" name="email" required autocomplete="email"></label>'
+            '<label>Phone / WhatsApp<input type="tel" name="phone" autocomplete="tel"></label>'
+            '<label>Country*<input name="country" required autocomplete="country-name"></label>'
+            '<label>Website<input type="url" name="website" autocomplete="url" placeholder="www.youragency.com" data-line="Website"></label>'
+            '<label>Licence or membership<input name="licence" placeholder="IATA, ABTA, ATOL, ASTA…" data-line="Licence / membership"></label>'
+            '<label>Travellers to Sri Lanka a year<select name="volume" data-line="Travellers to Sri Lanka a year">'
+            '<option value="">Choose…</option>{vol}</select></label>'
+            '<label class="wide">About your agency<textarea name="message" rows="4" placeholder="Where your clients come from, the trips you sell, anything you’d like to ask us…"></textarea></label>'
+            '<input type="checkbox" name="botcheck" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">'
+            '</div><p class="form-actions"><button class="btn gold" type="submit">Send my details</button>'
+            '<span class="form-note">We reply by email, usually within 24 hours. Rather talk? <a href="https://wa.me/{wa}" target="_blank" rel="noopener">WhatsApp us</a></span></p>'
+            '<p class="form-status" role="status" aria-live="polite"></p></form>'
+        ).format(vol=vol, wa=esc(self.s.get("whatsapp")))
+
+    def letter_envelope(self):
+        """The airmail envelope a letter is folded into while it is sent (site.js sendOff; drawn in CSS), shared by the
+        trip letter ({{letter}}) and the travel agents' letter ({{agent-letter}})."""
+        return (
+            # Pale airmail paper with a striped border. Side a: the open envelope (its inside, the flap with its yellow lining, the
+            # pocket the letter drops into, with its seams). Side b, once it is turned over, laid out on one margin: who
+            # it is from (top left), the stamp with the postmark over it (top right), the address (the largest thing on
+            # it) and the airmail label (bottom left). The postmark is in uneven ink (lt-ink).
+            '<div class="lt-env" aria-hidden="true"><div class="lt-env-shade"></div><div class="lt-env-card">'
+            '<div class="lt-env-a"><div class="lt-env-in"></div>'
+            '<div class="lt-env-flap"><i class="lt-flap-in"></i><i class="lt-flap-out"></i></div>'
+            '<div class="lt-env-pocket"><i></i><svg viewBox="0 0 160 100" preserveAspectRatio="none">'
+            '<path class="lt-seam-f" d="M0 100L80 60L160 100Z"/><path class="lt-seam-h" d="M1.5 100L80 61L158.5 100"/><path d="M0 100L80 60L160 100"/></svg></div></div>'
+            '<div class="lt-env-b"><div class="lt-env-face"></div>'
+            '<p class="lt-env-from"><b>From</b><span class="lt-from-n"></span><span class="lt-from-c"></span></p>'
+            '<p class="lt-env-to"><span>Sunbird Lanka Tours</span><b>Sri Lanka</b></p>'
+            '<p class="lt-env-label"><b>Par avion</b><span>By air mail</span></p>'
+            # (the postmark lives in the stamp's wrapper, drawn after the stamp: as a sibling, Chrome drew the stamp's
+            # photo over it during the send-off)
+            '<div class="lt-stamp-w"><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div>'
+            '<svg class="lt-mark" viewBox="0 0 200 100"><defs><filter id="lt-ink" x="-5%" y="-5%" width="110%" height="110%">'
+            '<feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" result="n"/>'
+            '<feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.75" result="m"/>'
+            '<feComposite in="SourceGraphic" in2="m" operator="in"/></filter>'
+            '<path id="lt-mark-arc" d="M18.05 61.6A34 34 0 1 1 81.95 61.6"/></defs><g filter="url(#lt-ink)">'
+            '<g fill="none" stroke="currentColor" stroke-width="1.7">'
+            '<circle cx="50" cy="50" r="44"/><circle cx="50" cy="50" r="29"/>'
+            '<path d="M98 31q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 44q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0'
+            'M98 57q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 70q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0"/></g>'
+            '<g fill="currentColor" stroke="none" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600">'
+            '<text font-size="10" letter-spacing=".6"><textPath href="#lt-mark-arc" startOffset="50%">SUNBIRDTOURS.LK</textPath></text>'
+            '<text class="lt-mark-d" x="50" y="53" font-size="13"></text><text class="lt-mark-y" x="50" y="66" font-size="10.5" font-weight="500"></text></g></g></svg></div>'
+            '</div></div></div>'
+        )
+
     def letter(self, tour=None):
         """{{letter}}: the trip request as a letter to us (Contact; and every tour page with `tour`, which writes the
         tour in and starts the days slider at its length). Every blue word is a blank, filled one after another in the
@@ -2804,36 +2932,7 @@ class Builder:
             '<p class="lt-sign">Warm wishes,<br><span class="lt-name">{name}</span></p>'
             '<input type="checkbox" name="botcheck" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">'
             '</div></article>'
-            # the airmail envelope the letter is folded into while it is sent (site.js seal; drawn in CSS), in pale airmail
-            # paper with a striped border. Side a: the open envelope (its inside, the flap with its yellow lining, the
-            # pocket the letter drops into, with its seams). Side b, once it is turned over, laid out on one margin: who
-            # it is from (top left), the stamp with the postmark over it (top right), the address (the largest thing on
-            # it) and the airmail label (bottom left). The postmark is in uneven ink (lt-ink).
-            '<div class="lt-env" aria-hidden="true"><div class="lt-env-shade"></div><div class="lt-env-card">'
-            '<div class="lt-env-a"><div class="lt-env-in"></div>'
-            '<div class="lt-env-flap"><i class="lt-flap-in"></i><i class="lt-flap-out"></i></div>'
-            '<div class="lt-env-pocket"><i></i><svg viewBox="0 0 160 100" preserveAspectRatio="none">'
-            '<path class="lt-seam-f" d="M0 100L80 60L160 100Z"/><path class="lt-seam-h" d="M1.5 100L80 61L158.5 100"/><path d="M0 100L80 60L160 100"/></svg></div></div>'
-            '<div class="lt-env-b"><div class="lt-env-face"></div>'
-            '<p class="lt-env-from"><b>From</b><span class="lt-from-n"></span><span class="lt-from-c"></span></p>'
-            '<p class="lt-env-to"><span>Sunbird Lanka Tours</span><b>Sri Lanka</b></p>'
-            '<p class="lt-env-label"><b>Par avion</b><span>By air mail</span></p>'
-            # (the postmark lives in the stamp's wrapper, drawn after the stamp: as a sibling, Chrome drew the stamp's
-            # photo over it during the send-off)
-            '<div class="lt-stamp-w"><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div>'
-            '<svg class="lt-mark" viewBox="0 0 200 100"><defs><filter id="lt-ink" x="-5%" y="-5%" width="110%" height="110%">'
-            '<feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" result="n"/>'
-            '<feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.75" result="m"/>'
-            '<feComposite in="SourceGraphic" in2="m" operator="in"/></filter>'
-            '<path id="lt-mark-arc" d="M18.05 61.6A34 34 0 1 1 81.95 61.6"/></defs><g filter="url(#lt-ink)">'
-            '<g fill="none" stroke="currentColor" stroke-width="1.7">'
-            '<circle cx="50" cy="50" r="44"/><circle cx="50" cy="50" r="29"/>'
-            '<path d="M98 31q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 44q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0'
-            'M98 57q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0M98 70q7-5 14 0t14 0t14 0t14 0t14 0t14 0t14 0"/></g>'
-            '<g fill="currentColor" stroke="none" text-anchor="middle" font-family="Inter, sans-serif" font-weight="600">'
-            '<text font-size="10" letter-spacing=".6"><textPath href="#lt-mark-arc" startOffset="50%">SUNBIRDTOURS.LK</textPath></text>'
-            '<text class="lt-mark-d" x="50" y="53" font-size="13"></text><text class="lt-mark-y" x="50" y="66" font-size="10.5" font-weight="500"></text></g></g></svg></div>'
-            '</div></div></div></div>'
+            '{envelope}</div>'
             '</div>'
             '<div class="lt-foot"><button type="button" class="btn gold lt-start">Start my letter</button>'
             '<p class="lt-note">We reply within 24 hours. <button type="button" class="lt-plain-on">Prefer a plain form?</button></p></div>'
@@ -2860,7 +2959,7 @@ class Builder:
             '</div>'
             '<div class="lt-plain"><p class="lt-back" hidden><button type="button">Back to the letter</button></p>{form}</div>'
             '</div>'
-        ).format(pen=pen, wa=esc(s.get("whatsapp")), wa_icon=ICON["whatsapp"], form=self.form(tour), dots="<li></li>" * 8,
+        ).format(pen=pen, wa=esc(s.get("whatsapp")), wa_icon=ICON["whatsapp"], form=self.form(tour), dots="<li></li>" * 8, envelope=self.letter_envelope(),
                  data=json.dumps(data, ensure_ascii=False).replace("</", "<\\/"), **b)
 
     def shortcode(self, name):
@@ -2893,6 +2992,8 @@ class Builder:
             "contact-cards": lambda: self.contact_cards(),
             "representatives": lambda: self.representatives(),
             "form": lambda: self.form(),
+            "agent-form": lambda: self.agent_form(),
+            "agent-letter": lambda: self.agent_letter(),
             "letter": lambda: self.letter(),
             "kurutu-gee": lambda: self.kurutu_gee(),
             "kurutu-banner": lambda: self.kurutu_banner(),
@@ -3026,7 +3127,10 @@ class Builder:
         tours = "".join([li(c["url"], c.get("name", "")) for c in self.site.cats]
                         + [li("/tours/#wildlife", "Day tours"), li("/tours/", "All %d tours" % len(self.site.tours))])
         sunbird = "".join([li("/about-us/", "Our story"), li("/destinations/", "Destinations"), li("/blog/", "Travel stories"),
-                           li("/contact-us/", "Contact us")])
+                           li("/contact-us/", "Contact us")]
+                          # the quiet way in for travel agents (the first place they look), while the page is published
+                          + ([li("/travel-agents/", "For travel agents")]
+                             if any(p["url"] == "/travel-agents/" for p in self.site.pages) else []))
         # the small print, under the columns: the policy pages, and (with the Google tag) a button that opens the
         # cookie choice again (site.js "cookies")
         legal = " ".join(['<a href="%s">%s</a>' % (u, t) for u, t in (("/privacy-policy/", "Privacy policy"), ("/cookie-policy/", "Cookie policy"),
@@ -3189,6 +3293,17 @@ class Builder:
             e=esc(s.get("email")), mail=ICON["mail"],
             wa=('<a href="https://wa.me/%s" target="_blank" rel="noopener">%s<span>WhatsApp us</span></a>' % (esc(wa), ICON["whatsapp"])) if wa else "",
             body=body)
+
+    def page_facts(self, p):
+        """hero_facts in a page's front matter: "Label | value" rows along the bottom of its full-screen photo. A value
+        may name a setting from settings.txt in braces, like {tripadvisor_rating}, so it stays up to date."""
+        out = []
+        for row in p.get("hero_facts") or []:
+            label, value = (split_row(row) + [""])[:2]
+            value = re.sub(r"\{(\w+)\}", lambda m: str(self.s.get(m.group(1), "")), value)
+            if label and value:
+                out.append((label, esc(value)))
+        return out
 
     def screen_hero(self, title, tagline=None, image=None, back=None, facts=None, focus=None, down=("#page-start", "Explore")):
         """The first screen of a page, like a tour page's: its photo across the whole screen under the see-through
@@ -3383,10 +3498,11 @@ class Builder:
                 # visit opens on the finder's own full-screen sentence instead, which hides this photo (site.css
                 # "tf-intro"); coming back, the page opens on the photo like every other page
                 if photo:
-                    body = self.screen_hero(p["title"], p.get("tagline"), photo, focus=p.get("focus")) + body
+                    body = self.screen_hero(p["title"], p.get("tagline"), photo, focus=p.get("focus"), facts=self.page_facts(p)) + body
                 else:
                     body = self.hero(p["title"], p.get("tagline"), p.get("image"), crumbs=[(p["title"], None)]) + body
-            self.page(p["url"], p["title"], body, p.get("description"), p.get("image"), p.get("layout", "page"),
+            # seo_title: a page's own line for the browser tab and Google, when it should say more than its big title
+            self.page(p["url"], p.get("seo_title") or p["title"], body, p.get("description"), p.get("image"), p.get("layout", "page"),
                       noindex=bool(p.get("noindex")) or is_draft(p), schema=self.org_schema() if p["url"] == "/" else None)
 
     def day_by_day(self, html_):

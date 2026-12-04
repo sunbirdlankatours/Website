@@ -531,6 +531,63 @@ svg.brand { overflow: visible; }   /* logos that reach the edge of their box (Fa
 .form-status.err { color: #b42318; }
 @media (max-width: 640px) { .fgrid { grid-template-columns: 1fr; } .plan-form { padding: 22px; } }
 
+/* ---------- for travel agents (/travel-agents/): "Become a partner", the 3 steps in a row under the title (one under
+   the other on phones), then the agents' letter in the middle (build.py agent_letter) */
+.ta-how { max-width: 1040px; margin: 0 auto; }
+.ta-how > .kicker, .ta-how > h2 { text-align: center; }
+.ta-how ol { list-style: none; counter-reset: ta; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0;
+  margin: 2em 0 0; padding: 0; }
+.ta-how li { counter-increment: ta; position: relative; margin: 0; padding: 0 clamp(16px, 2.4vw, 32px) 0 3.4rem; color: var(--muted); font-size: .95rem; }
+.ta-how li + li { border-left: 1px solid rgba(17, 61, 72, .1); padding-left: calc(3.4rem + clamp(16px, 2.4vw, 32px)); }
+.ta-how li::before { content: counter(ta); position: absolute; left: 0; top: -.08em; font: 400 2.2rem/1 var(--serif); color: var(--blue); }
+.ta-how li + li::before { left: clamp(16px, 2.4vw, 32px); }
+.ta-how li strong { display: block; margin-bottom: .25em; font: 700 1.02rem/1.35 var(--title); color: var(--ink); }
+@media (max-width: 860px) {
+  .ta-how ol { grid-template-columns: 1fr; max-width: 520px; margin: 1.6em auto 0; }
+  .ta-how li, .ta-how li + li { padding: 0 0 1.3rem 3.4rem; border-left: 0; }
+  .ta-how li + li { padding-top: 1.3rem; border-top: 1px solid rgba(17, 61, 72, .1); }
+  .ta-how li + li::before { left: 0; top: 1.25rem; }
+}
+/* the agents' letter: the trip letter's paper and envelope (.lt-*), its blanks typed into straight away. Each blank
+   is the tour finder's pill (.tf-b), as wide as what is in it (site.js), the P.S. as wide as its line and growing */
+.al-box { margin-top: clamp(36px, 5vw, 56px); }
+.al .lt-body { font-size: clamp(1.25rem, 2.1vw, 1.8rem); }
+.al-b { display: inline-block; max-width: 100%; margin: 0 .07em; padding: .04em .3em .08em; vertical-align: baseline;
+  border: 1.5px solid transparent; border-radius: .5em; background: #e9f2f7; font: inherit; line-height: 1.24; color: #1f3a4a;
+  transition: color .25s, border-color .25s, background-color .25s; }
+.al-b:hover { background: #dcebf3; }
+.al-b.empty { border-color: rgba(31, 116, 186, .22); background-color: rgba(31, 116, 186, .05); color: #8aa3b2; font-style: italic; }
+.al-b::placeholder { color: #8aa3b2; font-style: italic; opacity: 1; }
+/* (no list arrow on the country blank: its suggestions open as you type) */
+.al-b::-webkit-calendar-picker-indicator { display: none !important; }
+.al-b:focus { outline: none; border-color: var(--brand-sky); background-color: #fff; }
+.al-b.empty:focus::placeholder { color: #b3c4ce; }
+.al-b.bad { border-color: #d0583f; background-color: #fdf0ec; }
+/* the two lists: a small arrow, and the list's own words in the plain sans */
+select.al-b { -webkit-appearance: none; appearance: none; cursor: pointer; padding-right: 1.15em;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231d75bb' stroke-width='1.4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right .38em center; background-size: .42em auto; }
+select.al-b option { font: 400 1rem var(--body); font-style: normal; color: var(--ink); }
+.al-ps { width: calc(100% - 2.6em); min-height: 1.6em; vertical-align: top; resize: none; overflow: hidden; }
+/* (in the folding copy of the letter, site.js sendOff, each box is its words in a span) */
+span.al-b { white-space: nowrap; }
+span.al-ps { white-space: pre-wrap; overflow-wrap: anywhere; }
+.al .lt-foot { justify-content: center; }
+.al .lt-note a { font-weight: 600; color: var(--blue); }
+.al .lt-status { margin: 14px 0 0; text-align: center; font-weight: 500; }
+.al .lt-status.err { color: #b42318; }
+.al .lt-status.err a { color: inherit; }
+/* the envelope flies over everything, the header too (the letter isn't full screen here) */
+.al .lt-scene { z-index: 1001; }
+@media (max-width: 640px) {
+  .al .lt-paper { padding: 26px 18px 24px; }
+  .al .lt-body { line-height: 1.85; }
+  .al-ps { width: 100%; }
+}
+/* the quiet line under the representatives on the Contact page */
+.trade-note { margin: clamp(40px, 5vw, 56px) auto 0; text-align: center; font-size: .92rem; color: var(--muted); }
+.trade-note a { font-weight: 600; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+
 /* ---------- tour pages */
 /* text column, kept in the middle on wide screens (with room on the right, where a side box used to be) */
 .tour-layout { display: grid; grid-template-columns: minmax(0, var(--measure)) 340px; justify-content: center; gap: clamp(40px, 5vw, 90px); align-items: start; }

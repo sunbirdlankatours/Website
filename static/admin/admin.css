@@ -367,6 +367,8 @@ body.has-savebar .toasts { bottom: 92px; }
 .inq-av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: #eef7fb; color: var(--blue);
   font: 800 16px/1 var(--ui); }
 .inq-row.unread .inq-av { background: var(--gold); color: var(--ink-deep); }
+/* a travel agent's form (/travel-agents/): a navy ring round the letter, so it stands apart from travellers' */
+.inq-av.agent { box-shadow: inset 0 0 0 2px var(--ink); }
 .inq-country { font-weight: 500; color: var(--muted); }
 .inq-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; }
 .inq-when { color: var(--muted); font-size: 12.5px; white-space: nowrap; }

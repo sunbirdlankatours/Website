@@ -18,6 +18,8 @@ description: "Contact Sunbird Lanka Tours & Travels in Wattala, Sri Lanka by pho
 ~ Our representatives abroad
 
 {{representatives}}
+
+<p class="trade-note">Travel agent or tour operator? <a href="/travel-agents/">Work with us →</a></p>
 :::
 
 ::: band mist
