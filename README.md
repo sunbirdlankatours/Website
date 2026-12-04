@@ -170,30 +170,47 @@ the whole downloaded file's contents to the Worker as a secret called `FCM_SERVI
 way as `SETUP_CODE`. Never put that file in this folder or on GitHub. The doorbell needs a deploy with
 wrangler (`npx wrangler deploy` in `worker`); the Cloudflare dashboard's Edit code can't add it.
 
-## Client trips (itinerary links)
+## Client trips (itinerary links and thank-you cards)
 
-Admin panel → **Client trips**: drop a client's itinerary PDF, type their name, and get a link like
-`sunbirdtours.lk/itinerary/k7m2x9pqrs` to send on WhatsApp. The client sees the Sunbird logo for a moment,
-then the PDF itself, page after page, with only a small round save button. PDF.js (`static/js/pdfjs-*`, by
-Mozilla) draws the pages, so it shows the same on Android and in WhatsApp's own browser too. The code is
-`worker/src/trips.js`; the admin side is in `static/admin/admin.js`.
+Admin panel → **Client trips** keeps one page per booked client: their details and dates, the itinerary
+link, and after the trip a thank-you card. The list sorts them by where they are: **Coming up**, **On tour
+now**, **Finished**, and **To thank** (the trip is over and nobody has sent them the card yet; the home
+page shows how many). Open an inquiry and click **Make a client trip** to start one with the letter's
+name, phone, tour and dates already filled in. The code is `worker/src/trips.js` and `worker/src/thanks.js`;
+the admin side is in `static/admin/admin.js` (the card is drawn by `static/admin/card.js`, from the sketch
+in `sketches/thank-you-card`).
 
-- **The PDFs are not in this repository** (it is public). They are kept in Cloudflare Workers KV (the
-  space `sunbird-trips`: free, no card needed), and the list of links in the inquiry box's database.
-- **Changed the plan?** Open the link → **The PDF** → drop the new one. The link stays the same.
-- **Opened 3 times** counts the client's visits; WhatsApp's link preview and the team's own
-  **See their page** visits aren't counted.
-- **Switch off** shows "This itinerary has been put away" with a WhatsApp button. **Delete** removes the PDF for good.
+**The itinerary.** Drop the client's PDF on their trip and send the link (`sunbirdtours.lk/itinerary/k7m2x9pqrs`)
+on WhatsApp. The client sees the Sunbird logo for a moment, then the PDF itself, page after page, with only
+a small round save button. PDF.js (`static/js/pdfjs-*`, by Mozilla) draws the pages, so it shows the same on
+Android and in WhatsApp's own browser too.
+
+**The thank-you card.** On a finished trip: **Make the card** → upload photos of the guests, write a few words,
+**Save**. They get a page of their own with the same key (`sunbirdtours.lk/thanks/k7m2x9pqrs`): the photos as a
+slideshow, the card's words, buttons to review us on Tripadvisor and Google, and our links. WhatsApp's link
+preview shows the card. The card can also be downloaded as a picture (for WhatsApp, or 5 × 7 in for print).
+**Send on WhatsApp** on the trip page marks them thanked. The Google button's link is `google_review` in
+Settings.
+
+- **Nothing of the clients is in this repository** (it is public). The PDFs and photos are kept in Cloudflare
+  Workers KV (the space `sunbird-trips`: free, no card needed); the details and the card's words in the inquiry
+  box's database. The website's own photos can go on a card too; the guests' photos never go to the website.
+- **Changed the plan?** Open the trip → **Itinerary** → drop the new PDF. The link stays the same.
+- **Opened 3 times** counts the client's visits (and the review buttons tapped on the card's page); WhatsApp's
+  link preview and the team's own **See their page** visits aren't counted.
+- **Switch off** the link (or **Take their page down**) shows "put away" with a WhatsApp button.
+  **Put away** deletes a trip's PDF and photos to free space but keeps its details. **Delete** removes it all.
 - The links are long and random, so nobody can guess one, and Google is told not to list them.
-- Up to 25 MB a PDF, and 1 GB for all of them (the page shows how much is used). Delete the links of trips
-  that are over when it fills up. A PDF saved in Word with **Minimum size** opens fastest on a phone.
+- Up to 25 MB a PDF and 20 photos a card, and 1 GB for everything (the page shows how much is used). Put away
+  trips that are over when it fills up. A PDF saved in Word with **Minimum size** opens fastest on a phone.
 
 Setting it up (once):
 
 1. In `worker`: `npx wrangler kv namespace create sunbird-trips`, and put the id it prints under
    `[[kv_namespaces]]` (binding `TRIPS`) in `wrangler.toml`.
 2. `npx wrangler deploy` in `worker`. `wrangler.toml` already has the route that sends
-   `sunbirdtours.lk/itinerary/*` to the Worker; the rest of the address stays the website.
+   `sunbirdtours.lk/itinerary/*` and `sunbirdtours.lk/thanks/*` to the Worker; the rest of the address stays
+   the website.
    (Not `/trip/`: those are old WordPress tour addresses that redirect to the new tours.)
 
 ## Publish on Cloudflare Pages (one time)

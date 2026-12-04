@@ -22,6 +22,8 @@ hours: 08.00 A.M - 5.00 P.M
 facebook: https://www.facebook.com/sunbirdlankatourslk/
 instagram: https://www.instagram.com/sunbirdtours.srilanka/
 tripadvisor: https://www.tripadvisor.com/Attraction_Review-g297897-d16831459-Reviews-Sunbird_Lanka_Tours_Travels-Negombo_Western_Province.html
+# The link that opens a Google review of us (Google Business Profile → Ask for reviews), for the thank-you cards
+google_review: https://g.page/r/CV_D8_JaMmQ6EAI/review
 # The score and number of reviews on Tripadvisor, shown under the guests' words (update them now and then)
 tripadvisor_rating: 4.9
 tripadvisor_reviews: 58

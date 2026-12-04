@@ -606,3 +606,123 @@ body.has-savebar .toasts { bottom: 92px; }
 .pick-o:hover, .pick-o.on { background: #eef7fb; }
 .pick-tip { margin: 4px 0 0; padding: 9px 12px 5px; border-top: 1px solid var(--line-soft); font-size: 12px; line-height: 1.4; color: var(--muted); }
 .pick-tip kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font: 600 11px/1.3 var(--ui); color: var(--ink); font-feature-settings: "calt" 0, "liga" 0; }   /* (the font would draw -> as an arrow) */
+
+/* ---- Client trips: the list by where each trip is, and the trip page */
+.tr-new .tr-drop { margin: 18px 0 16px; }
+.tr-new .tr-make { align-self: auto; }
+.tr-filter button b { margin-left: 7px; font-weight: 800; color: var(--muted); }
+.tr-filter button.on b { color: var(--gold); }
+.tr-filter button.due:not(.on) b { padding: 1px 7px; border-radius: 99px; background: #fdf1cf; color: #8a6510; }
+.tr-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.tr-row .inq-av.tr-touring { background: #e3f3ea; color: var(--green); }
+.tr-row .inq-av.tr-done { background: #f1eee6; color: var(--muted); }
+.tr-file { display: flex; align-items: center; gap: 8px; margin: 18px 0 12px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.tr-file .ic { width: 18px; height: 18px; flex: none; }
+.tr-file b { color: var(--ink); }
+.tr-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 16px 0 0; }
+.tr-card-foot .f-help { flex: 1 1 260px; }
+.tr-make a.small { font-weight: 600; }
+/* the thank-you card on the trip page */
+.ty-card.due { border-color: var(--gold); background: #fffdf5; }
+.ty-sum { display: flex; gap: 22px; align-items: flex-start; }
+.ty-thumb { flex: none; width: 150px; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(17, 61, 72, .06), 0 10px 26px rgba(17, 61, 72, .14); }
+.ty-thumb img { display: block; width: 100%; height: auto; }
+.ty-sum-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.ty-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; color: var(--muted); font-size: 14px; }
+.ty-facts li::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 9px; border-radius: 50%; background: #d6d0c2; vertical-align: 1px; }
+.ty-facts li.ok { color: var(--ink); }
+.ty-facts li.ok::before { background: var(--green); }
+.ty-facts li.off::before { background: var(--red); }
+@media (max-width: 640px) {
+  .ty-sum { flex-direction: column; }
+  .ty-thumb { width: 130px; }
+}
+
+/* ---- the thank-you card maker (a trip → Make the card), from the approved sketch (sketches/thank-you-card) */
+.ty-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 32px; align-items: start; }
+.ty-form .card:last-of-type { margin-bottom: 0; }
+.ty-photo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ty-photo-row .btn { cursor: pointer; }
+.ty-busy { color: var(--blue); font-weight: 600; }
+.ty-album { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin-top: 16px; }
+.ty-album:empty { display: none; }
+.ty-a { position: relative; border-radius: var(--radius); overflow: hidden; background: #f1eee6; aspect-ratio: 4 / 3; }
+.ty-a.first { outline: 3px solid var(--gold); outline-offset: -3px; }
+.ty-a-pic { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.ty-a.first .ty-a-pic { cursor: default; }
+.ty-a-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ty-a-pic img.broken { visibility: hidden; }
+.ty-a-n, .ty-a-site { position: absolute; top: 6px; padding: 3px 7px; border-radius: 20px; font: 700 11px/1.2 var(--ui); pointer-events: none; }
+.ty-a-n { left: 6px; background: rgba(12, 44, 52, .72); color: #fff; }
+.ty-a.first .ty-a-n { background: var(--gold); color: var(--ink-deep); }
+.ty-a-site { right: 6px; background: rgba(255, 255, 255, .9); color: var(--muted); }
+.ty-a-tools { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 3px; opacity: 0; transition: opacity .15s; }
+.ty-a:hover .ty-a-tools, .ty-a:focus-within .ty-a-tools { opacity: 1; }
+.ty-a-tool { width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .94);
+  color: var(--ink); font: 700 16px/1 var(--ui); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.ty-a-tool:hover { background: #fff; color: var(--blue); }
+.ty-a-tool:disabled { opacity: .35; cursor: default; }
+@media (hover: none) { .ty-a-tools { opacity: 1; } }
+.ty-album-count { margin: 10px 0 0; }
+.ty-zoom { margin-top: 18px; }
+.ty-zoom input { accent-color: var(--ink); }
+.f-help.warn { color: var(--red); font-weight: 600; }
+
+.ty-side { position: sticky; top: 84px; display: flex; flex-direction: column; gap: 14px; }
+.ty-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ty-bar .btn { padding: 8px 14px; }
+.ty-bar-btns { display: flex; gap: 8px; }
+.ty-stage { position: relative; border-radius: 10px; overflow: hidden; background: #fff;
+  box-shadow: 0 2px 4px rgba(17, 61, 72, .06), 0 18px 44px rgba(17, 61, 72, .16); }
+.ty-stage canvas { display: block; width: 100%; height: auto; touch-action: none; }
+.ty-stage canvas.grab { cursor: grab; }
+.ty-stage canvas.grabbing { cursor: grabbing; }
+.ty-drop { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(12, 44, 52, .55); color: #fff;
+  font: 700 16px/1 var(--ui); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.ty-stage.drop .ty-drop { opacity: 1; }
+.ty-hint { margin: -4px 0 0; }
+.ty-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.ty-actions .btn { flex: 1 1 auto; }
+.ty-sizes { margin: 0; }
+
+/* the card alone, full screen: exactly the picture that gets downloaded */
+.ty-view { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: rgba(8, 28, 33, .94);
+  opacity: 0; transition: opacity .22s ease; }
+.ty-view.open { opacity: 1; }
+.ty-view-bar { display: flex; align-items: center; gap: 12px; padding: 14px 20px; flex: none; }
+.ty-view-bar .seg { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .16); }
+.ty-view-bar .seg button { color: #dfe9eb; border-left-color: rgba(255, 255, 255, .16); }
+.ty-view-bar .seg button:hover { background: rgba(255, 255, 255, .08); }
+.ty-view-bar .seg button.on { background: #fff; color: var(--ink-deep); }
+.ty-x { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 50%;
+  background: none; color: #fff; cursor: pointer; }
+.ty-x:hover { background: rgba(255, 255, 255, .1); }
+.ty-view-card { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 20px 18px; }
+.ty-view-card img { display: block; max-width: 100%; max-height: calc(100vh - 110px); width: auto; height: auto; border-radius: 4px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .45); transform: scale(.98); transition: transform .3s ease, opacity .2s ease; }
+.ty-view.open .ty-view-card img { transform: none; }
+.ty-view-card.busy img { opacity: .4; }
+.ty-view-note { margin: -8px 0 14px; text-align: center; color: #9fb4b9; font: 600 13px/1.3 var(--ui); }
+.ty-view-note:empty { display: none; }
+body.viewing { overflow: hidden; }
+
+/* their page in a phone-sized frame: laid out at a real phone's size (390 × 844), the whole phone shrunk to fit (--k) */
+.ty-gview-title { color: #dfe9eb; font: 600 14px/1.3 var(--ui); }
+.ty-gview .ty-view-bar .btn { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); color: #fff; }
+.ty-gview-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 20px 22px; overflow: hidden; }
+.ty-phone-box { position: relative; flex: none; width: calc(410px * var(--k, 1)); height: calc(864px * var(--k, 1)); }
+.ty-phone { position: absolute; left: 0; top: 0; width: 410px; height: 864px; padding: 10px; border-radius: 38px;
+  background: #0a1418; box-shadow: 0 30px 80px rgba(0, 0, 0, .5), inset 0 0 0 1.5px rgba(255, 255, 255, .12);
+  transform: scale(var(--k, 1)); transform-origin: 0 0; }
+.ty-phone iframe { display: block; width: 390px; height: 844px; border: 0; border-radius: 29px; background: #fff; }
+.ty-phone-size { margin: 0 0 12px; text-align: center; color: #9fb4b9; font: 600 12px/1.3 var(--ui); }
+
+@media (max-width: 1180px) {
+  .ty-wrap { grid-template-columns: 1fr; }
+  .ty-side { position: static; order: -1; max-width: 460px; }
+}
+@media (max-width: 560px) {
+  .ty-view-bar { padding: 10px 12px; flex-wrap: wrap; }
+  .ty-view-bar .seg button { padding: 8px 10px; }
+  .ty-wrap .fields { grid-template-columns: 1fr; }
+}

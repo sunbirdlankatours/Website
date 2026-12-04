@@ -16,7 +16,7 @@
   const MAX_SIDE = { site: 2400, about: 2400, people: 600, logos: 600 };
   const DEFAULT_SIDE = 1800;
   // photos the design itself uses (not listed in any text file), so they can't be deleted
-  const PROTECTED = ['static/img/logo.png', 'static/img/logo-white.png', 'static/img/logo.svg', 'static/img/logo-white.svg'];
+  const PROTECTED = ['static/img/logo.png', 'static/img/logo-white.png', 'static/img/logo.svg', 'static/img/logo-white.svg', 'static/img/emblem.svg'];
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const siteBase = location.pathname.replace(/\/admin(\/.*)?$/, '');
@@ -683,6 +683,8 @@
     left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6', copy: 'M9 9h10v10H9zM5 15V5h10',
     eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z',
+    heart: 'M12 20.5s-7.5-4.6-7.5-10.3A4.2 4.2 0 0 1 12 7.6a4.2 4.2 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z',
+    phone: 'M8 2.5h8A1.5 1.5 0 0 1 17.5 4v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM10.5 18.5h3',
   };
   // live or not: a tour or page with "draft: true" is not on the website (build.py is_draft). On the live site only
   // its hidden preview is there, at /preview/<its address>; on this computer the draft is at its own address.
@@ -980,7 +982,7 @@
   const folderName = k => FOLDER_NAMES[k] != null ? FOLDER_NAMES[k] : humanize(k);
   const folderDir = k => 'static/img/' + (k ? k + '/' : '');
 
-  function photoBrowser({ folder, onPick, multi }) {
+  function photoBrowser({ folder, onPick, multi, noUpload }) {
     let cur = folders().some(f => f[0] === folder) ? folder : 'tours';
     let q = '';
     const picked = [];
@@ -1006,7 +1008,7 @@
       let list = images().filter(f => (q ? f.path.toLowerCase().includes(q) : f.path.startsWith(folderDir(cur)) && f.path.slice(folderDir(cur).length).indexOf('/') < 0));
       list.sort((a, b) => (S.recent.has(b.path) - S.recent.has(a.path)) || a.path.localeCompare(b.path));
       grid.replaceChildren(
-        h('button.tile.upload-tile', { type: 'button', onclick: () => fileInput.click() }, icon('upload'), h('b', 'Upload photos'), h('small', 'to ' + folderName(cur))),
+        ...(noUpload ? [] : [h('button.tile.upload-tile', { type: 'button', onclick: () => fileInput.click() }, icon('upload'), h('b', 'Upload photos'), h('small', 'to ' + folderName(cur)))]),
         ...list.map(f => {
           const src = sitePath(f.path);
           const tile = h('button.tile' + (S.recent.has(f.path) ? '.new' : '') + (picked.includes(src) ? '.picked' : ''), {
@@ -1033,6 +1035,7 @@
       e.preventDefault();
       grid.classList.remove('drop');
       if (e.dataTransfer.files.length) {
+        if (noUpload) { toast('Here you can only choose the website’s photos. Upload the guests’ photos on the card itself.', { bad: true }); return; }
         const paths = await uploadFlow(e.dataTransfer.files, cur);
         if (paths && paths.length) { drawTabs(); drawGrid(); }
       }
@@ -1044,7 +1047,7 @@
 
   function openPicker(opts, cb) {
     let closeFn;
-    const browser = photoBrowser({ folder: opts.folder, multi: opts.multi, onPick: p => { closeFn(); cb(p); } });
+    const browser = photoBrowser({ folder: opts.folder, multi: opts.multi, noUpload: opts.noUpload, onPick: p => { closeFn(); cb(p); } });
     dialog({ title: opts.multi ? 'Choose photos' : 'Choose a photo', body: browser, wide: true, onOpen: (box, close) => { closeFn = () => close(true); } });
   }
 
@@ -1537,7 +1540,7 @@
     const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
     const tiles = [
       ['#/inquiries', 'Inquiries', inq.counts.new ? plural(inq.counts.new, 'new letter') : 'From the website', 'Read and answer trip requests', 'mail'],
-      ['#/trips', 'Client trips', trip.items ? plural(trip.items.length, 'link') : 'Itinerary PDFs', 'Send an itinerary on WhatsApp', 'link'],
+      ['#/trips', 'Client trips', tripTile(), 'Itineraries and thank-you cards', 'link'],
       ['#/planner', 'Planner', plan.items ? plural(planTours().filter(it => counted(it.data)).length, 'tour') + ' to make' : 'New tours to make', 'The line-up and its gaps', 'plan'],
       ['#/photos', 'Photos', plural(images().length, 'photo'), 'Upload, replace and find photos', 'photo'],
       ['#/c/tours', 'Tours', plural(n('content/tours/'), 'tour'), 'Days, photos, months and text', 'map'],
@@ -1899,7 +1902,7 @@
       refreshSaveBar();
     };
     const body = h('div');
-    const LABELS = { web3forms_key: 'Enquiry form key (web3forms)', inquiry_api: 'Inquiry box address (Cloudflare)', tawk_chat: 'Live chat (tawk.to)', chat_box: 'Our own chat box (on / off)',google_tag: 'Google tag (analytics)', phone_link: 'Phone (for the call link)', phone2: 'Second phone', phone2_link: 'Second phone (for the call link)', whatsapp: 'WhatsApp number', email2: 'Second email', admin_repo: 'GitHub repository', admin_branch: 'GitHub branch', tripadvisor_rating: 'Tripadvisor score (like 4.9)', tripadvisor_reviews: 'Number of Tripadvisor reviews' };
+    const LABELS = { web3forms_key: 'Enquiry form key (web3forms)', inquiry_api: 'Inquiry box address (Cloudflare)', tawk_chat: 'Live chat (tawk.to)', chat_box: 'Our own chat box (on / off)',google_tag: 'Google tag (analytics)', phone_link: 'Phone (for the call link)', phone2: 'Second phone', phone2_link: 'Second phone (for the call link)', whatsapp: 'WhatsApp number', email2: 'Second email', admin_repo: 'GitHub repository', admin_branch: 'GitHub branch', tripadvisor_rating: 'Tripadvisor score (like 4.9)', tripadvisor_reviews: 'Number of Tripadvisor reviews', google_review: 'Google review link (for thank-you cards)' };
     const draw = () => {
       // blank lines split the file into groups; a group's first note is its title
       const groups = [];
@@ -2244,12 +2247,35 @@
       { type: 'button', 'aria-pressed': it.status === k ? 'true' : 'false', onclick: () => setStatusTo(k) }, label)));
     drawStatus();
 
+    // a booked client: a page of their own under Client trips, with what this letter says already filled in
+    const travellers = d.travellers || [d.adults && plural(+d.adults || 0, 'adult'), +d.children ? plural(+d.children, 'child', 'children') : ''].filter(Boolean).join(', ');
+    const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const dayOf = v => { // "2027-03-12" or "12 March 2027" (the letter)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return v;
+      const m = /^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/i.exec(String(v || '').trim());
+      const mi = m ? MON3.indexOf(m[2].slice(0, 3).toLowerCase()) : -1;
+      return mi < 0 ? '' : m[3] + '-' + String(mi + 1).padStart(2, '0') + '-' + String(+m[1]).padStart(2, '0');
+    };
+    const hadTrip = trip.items && trip.items.find(t => t.inquiry === it.id);
+    const makeTrip = async () => {
+      const from = dayOf(d.arrival_date) || dayOf(d.arrival);
+      const days = parseInt((String(d.days || '').match(/\d+/) || [''])[0], 10);
+      try {
+        const r = await inqApi('POST', '/api/trips', '', {
+          inquiry: it.id, client: it.name || '', phone: it.phone || '', email: it.email || '', country: d.country || '', tour: d.tour || '',
+          from, to: from && days > 0 ? addDaysIso(from, days - 1) : '', people: travellers,
+        });
+        toast(r.existed ? 'This inquiry already has a client trip: here it is.' : 'Client trip made for ' + (it.name || 'them') + '. Check the details, then add the itinerary.');
+        location.hash = '#/trips/' + r.item.id;
+      } catch (e) { toast(e.status === 404 ? 'The inquiry box doesn’t have client trips yet: it has to be sent to Cloudflare again.' : e.message, { bad: true }); }
+    };
+
     const facts = [
       ['Email', h('a', { href: 'mailto:' + it.email }, it.email)],
       ['Phone / WhatsApp', it.phone ? (wa ? h('a', { href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener' }, it.phone) : it.phone) : null],
       ['Agency', isAgent(it) ? agencyOf(it) : null],
       ['Country', d.country],
-      ['Travellers', d.travellers || [d.adults && plural(+d.adults || 0, 'adult'), +d.children ? plural(+d.children, 'child', 'children') : ''].filter(Boolean).join(', ')],
+      ['Travellers', travellers],
       ['Arriving', d.arrival || d.arrival_date],
       ['Length', daysText(d.days)],
       ['Dates', d.dates],
@@ -2282,6 +2308,8 @@
       h('div.inq-actions',
         h('a.btn.gold', { href: mail }, icon('mail'), 'Reply by email'),
         wa ? h('a.btn', { href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener' }, 'WhatsApp') : null,
+        hadTrip ? h('a.btn', { href: '#/trips/' + hadTrip.id }, icon('link'), 'Their client trip')
+          : h('button.btn', { type: 'button', onclick: makeTrip, title: 'They booked: a page for their trip, with the itinerary link and later a thank-you card' }, icon('link'), 'Make a client trip'),
         h('div.spacer'), seg),
       h('div.inq-detail',
         h('section.card.inq-letter', h('div.card-head', h('h2', d.form === 'Letter' ? 'Their letter' : 'Their message')),
@@ -2398,10 +2426,12 @@
   }
 
   // ------------------------------------------------------------------ client trips
-  // A client's itinerary PDF, sent as a link (sunbirdtours.lk/itinerary/…) to share on WhatsApp. The inquiry
-  // box keeps the PDFs in Cloudflare (Workers KV, 1 GB free), not in the website's files, which are public on
-  // GitHub (worker/src/trips.js).
-  const trip = { items: null, on: true, made: 0, used: 0, space: 0 };
+  // One page per booked client: who they are and when they travel, their itinerary PDF sent as a link
+  // (sunbirdtours.lk/itinerary/<key>), and after the trip a thank-you card with a page of its own
+  // (sunbirdtours.lk/thanks/<key>, the same key). The inquiry box keeps it all in Cloudflare (the words in D1, the
+  // PDFs and photos in Workers KV, 1 GB free), never in the website's files, which are public on GitHub
+  // (worker/src/trips.js and thanks.js).
+  const trip = { items: null, on: true, used: 0, space: 0, filter: 'all', form: false };
   const TRIP_MAX = 25 * 1048576;
 
   async function loadTrips() {
@@ -2410,15 +2440,16 @@
     return d;
   }
 
-  // sends a PDF to the inquiry box, with a progress bar (fetch can't show how far an upload is)
-  function tripSend(path, query, file, meta, onProgress) {
+  // sends a file (an itinerary PDF, a photo, the card picture) to the inquiry box, with a progress bar (fetch
+  // can't show how far an upload is); meta goes in the X-Trip header
+  function tripSend(path, query, file, meta, onProgress, type) {
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
       x.open('POST', inqBase() + path + (query || ''));
       x.setRequestHeader('Accept', 'application/json');
       x.setRequestHeader('Authorization', 'Bearer ' + inqAuth.token);
-      x.setRequestHeader('Content-Type', 'application/pdf');
-      x.setRequestHeader('X-Trip', encodeURIComponent(JSON.stringify(meta)));
+      x.setRequestHeader('Content-Type', type || 'application/pdf');
+      if (meta) x.setRequestHeader('X-Trip', encodeURIComponent(JSON.stringify(meta)));
       x.upload.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
       x.onload = () => {
         let data = null;
@@ -2440,6 +2471,10 @@
     + (it.title ? ' (' + it.title + ')' : '') + ':\n' + it.link
     + '\n\nYou can open it on your phone, save the PDF, and share the link with everyone travelling with you.';
   const tripWa = it => 'https://wa.me/' + waDigits(it.phone) + '?text=' + encodeURIComponent(tripMsg(it));
+  const thanksMsg = it => (it.client ? 'Hello ' + it.client + ',' : 'Hello,') + '\n\nThank you for travelling with Sunbird Lanka Tours! '
+    + 'We made you a little thank-you card with photos from your trip:\n' + it.thanks_link
+    + '\n\nIf you enjoyed your time with us, a review on Tripadvisor or Google would mean a lot to us.';
+  const thanksWa = it => 'https://wa.me/' + waDigits(it.phone) + '?text=' + encodeURIComponent(thanksMsg(it));
   const tripOpened = it => (it.opens ? 'Opened ' + plural(it.opens, 'time') + ' · last ' + whenText(it.last_open) : 'Not opened yet');
   async function copyLink(link) {
     try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (e) { window.prompt('Copy this link:', link); }
@@ -2448,6 +2483,81 @@
     h('button.btn' + (small ? '.sm' : '.gold'), { type: 'button', onclick: () => copyLink(it.link) }, icon('copy'), small ? 'Copy' : 'Copy link'),
     h('a.btn' + (small ? '.sm' : ''), { href: tripWa(it), target: '_blank', rel: 'noopener', title: it.phone ? 'Opens WhatsApp with ' + it.phone : 'Opens WhatsApp: choose who to send it to' }, icon('chat'), small ? 'WhatsApp' : 'Send on WhatsApp'),
   ];
+
+  // ---- dates: where a trip is (no dates yet, coming up, on tour now, over)
+  const isoDay = t => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+  const dayNum = v => { const p = String(v || '').split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 864e5); };
+  const addDaysIso = (v, n) => { const p = v.split('-'); return isoDay(new Date(+p[0], +p[1] - 1, +p[2] + n)); };
+  function tripPhase(it) {
+    const a = it.from || it.to, b = it.to || it.from;
+    if (!a) return 'nodates';
+    const now = isoDay(new Date());
+    return now < a ? 'coming' : now <= b ? 'touring' : 'done';
+  }
+  // the trip is over and the guests haven't been thanked yet
+  const toThank = it => tripPhase(it) === 'done' && !it.thanks_sent && !it.put_away;
+  const tripDates = it => (it.from || it.to ? SunbirdCard.dateLine(it.from, it.to) : '');
+  function phaseText(it) {
+    const p = tripPhase(it), now = dayNum(isoDay(new Date()));
+    if (p === 'nodates') return 'No dates yet';
+    if (p === 'coming') { const n = dayNum(it.from || it.to) - now; return n === 1 ? 'Starts tomorrow' : 'Starts in ' + plural(n, 'day'); }
+    if (p === 'touring') { const a = dayNum(it.from || it.to), b = dayNum(it.to || it.from); return 'On tour now · day ' + (now - a + 1) + ' of ' + (b - a + 1); }
+    const n = now - dayNum(it.to || it.from);
+    return n === 1 ? 'Ended yesterday' : n < 60 ? 'Ended ' + n + ' days ago' : 'Ended ' + plural(Math.round(n / 30.4), 'month') + ' ago';
+  }
+  const TRIP_FILTERS = [
+    ['all', 'All', () => true, null, 'No client trips yet. Click “New client trip”, or open an inquiry and click “Make a client trip”.'],
+    ['coming', 'Coming up', it => ['coming', 'nodates'].includes(tripPhase(it)), (a, b) => (a.from || a.to || '9').localeCompare(b.from || b.to || '9'), 'No trips coming up.'],
+    ['touring', 'On tour now', it => tripPhase(it) === 'touring', (a, b) => (a.to || a.from).localeCompare(b.to || b.from), 'Nobody is on tour right now.'],
+    ['done', 'Finished', it => tripPhase(it) === 'done', (a, b) => (b.to || b.from).localeCompare(a.to || a.from), 'No finished trips yet.'],
+    ['thank', 'To thank', toThank, (a, b) => (a.to || a.from).localeCompare(b.to || b.from), 'Everyone whose trip is over has been thanked.'],
+  ];
+  const tripTile = () => {
+    if (!trip.items) return 'Itineraries & thank-yous';
+    const n = trip.items.filter(toThank).length;
+    return n ? n + ' to thank' : plural(trip.items.length, 'trip');
+  };
+  const pdfPill = it => (!it.has_pdf ? h('span.inq-pill', it.put_away ? 'Put away' : 'No itinerary yet')
+    : !it.active ? h('span.inq-pill', 'Itinerary link off')
+    : it.opens ? h('span.inq-pill.replied', 'Itinerary opened') : h('span.inq-pill', 'Itinerary not opened'));
+  const thanksPill = it => (it.thanks_sent ? h('span.inq-pill.booked', 'Thanked')
+    : it.thanks ? h('span.inq-pill.new', 'Card not sent yet') : toThank(it) ? h('span.inq-pill.new', 'To thank') : null);
+
+  // the tours on the website, offered when the tour is typed (any other name is fine too)
+  const tourOptions = () => {
+    let names = [];
+    try { names = tourList().map(t => oneLine(t.title || '')).filter(Boolean); } catch (e) { /* the website isn't connected */ }
+    return h('datalist#tr-tours', names.map(n => h('option', { value: n })));
+  };
+  const tf = (label, input, help, wide) => h('label.field' + (wide ? '.wide' : ''), h('span.f-label', label), input, help ? h('span.f-help', help) : null);
+  // the guests' details as inputs (the new trip form and the trip page)
+  function tripFields(v) {
+    const inp = (k, attrs) => h('input', Object.assign({ type: 'text', autocomplete: 'off', value: v[k] || '' }, attrs));
+    const f = {
+      client: inp('client', { placeholder: 'For example: Anna & Tom Müller' }),
+      phone: inp('phone', { placeholder: 'For example: +49 151 2345 6789' }),
+      email: inp('email', { type: 'email', placeholder: 'For example: anna@example.com' }),
+      country: inp('country', { placeholder: 'For example: Germany' }),
+      tour: inp('tour', { list: 'tr-tours', placeholder: 'Pick a tour or type one' }),
+      from: inp('from', { type: 'date' }),
+      to: inp('to', { type: 'date' }),
+      people: inp('people', { placeholder: 'For example: 2 adults, 1 child' }),
+      title: inp('title', { placeholder: 'Your Sri Lanka itinerary' }),
+      note: h('textarea.grow', { rows: 2, value: v.note || '', placeholder: 'Only the team sees this. For example: vegetarian, a birthday on day 5, the driver is Nimal.' }),
+    };
+    // the last day can't be before the first
+    const keep = () => { f.to.min = f.from.value || ''; if (f.to.value && f.from.value && f.to.value < f.from.value) f.to.value = f.from.value; };
+    f.from.addEventListener('change', keep);
+    keep();
+    f.note.addEventListener('input', () => autoGrow(f.note));
+    return f;
+  }
+  const tripValues = f => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); return o; };
+  const datesWrong = v => {
+    if (!(v.from && v.to && v.to < v.from)) return false;
+    toast('The last day is before the first day. Please check the dates.', { bad: true });
+    return true;
+  };
 
   // a box to drop a PDF on (or click to choose one); pick(file) gets the file once it's checked
   function pdfDrop(text, pick) {
@@ -2469,7 +2579,7 @@
 
   function tripsBlocked(e) {
     if (e && e.setup === 'kv') {
-      return h('div.note', h('b', 'Client trips aren’t switched on yet. '), 'The inquiry box needs its KV space for the PDFs (',
+      return h('div.note', h('b', 'Client trips aren’t switched on yet. '), 'The inquiry box needs its KV space for the PDFs and photos (',
         h('code', 'npx wrangler kv namespace create sunbird-trips'), ', then send the inquiry box to Cloudflare again; README.md → Client trips).');
     }
     if (e && e.status === 404) {
@@ -2478,9 +2588,9 @@
     return inquiryBlocked(e);
   }
 
-  async function viewTrips(id) {
-    const sub = 'Send a client their itinerary as a link. They open it on their phone, save the PDF, and share it with everyone travelling with them.';
-    const blank = body => main.replaceChildren(page('Website', 'Client trips', sub, body));
+  async function viewTrips(id, sub) {
+    const lead = 'Every booked client in one place: their details, the itinerary link to send on WhatsApp, and after the trip a thank-you card.';
+    const blank = body => main.replaceChildren(page('Website', 'Client trips', lead, body));
     if (!inqBase()) return blank(inquiryBlocked(null));
     if (!inqAuth.token) return teamLogin();
     // fetched every time, so "Opened 3 times" is up to date
@@ -2490,44 +2600,50 @@
       if (!trip.items || e.status !== 0) return blank(tripsBlocked(e));
       toast(e.message, { bad: true }); // offline for a moment: show what we had
     }
-    if (id) return viewTrip(Number(id));
+    if (id) return sub === 'thanks' ? viewThanks(Number(id)) : viewTrip(Number(id));
 
-    // a new link
-    const field = (label, input, help) => h('label.field', h('span.f-label', label), input, help ? h('span.f-help', help) : null);
-    const client = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: Anna & Tom Müller' });
-    const title = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: 12 days of culture, tea country & beaches' });
-    const phone = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: +49 151 2345 6789' });
+    // ---- a new trip: the guests' details, and the itinerary PDF now or later
+    const f = tripFields({});
     let file = null;
-    const drop = pdfDrop('Drop the itinerary PDF here, or click to choose it', f => {
-      file = f;
+    const drop = pdfDrop('The itinerary PDF: drop it here or click to choose it. You can also add it later.', fl => {
+      file = fl;
       drop.box.classList.add('has');
-      drop.show(f.name + ' · ' + kb(f.size));
-      if (!title.value && !client.value) client.focus();
+      drop.show(fl.name + ' · ' + kb(fl.size));
     });
     const bar = h('div.tr-progress', { hidden: true }, h('i'));
     const msg = h('span.muted.small');
-    const make = h('button.btn.gold', { type: 'submit' }, icon('link'), 'Make the link');
+    const make = h('button.btn.gold', { type: 'submit' }, icon('plus'), 'Make the trip');
     const form = h('form.tr-new',
-      drop.box,
       h('div.fields',
-        field('Client’s name', client, 'Shown on their page as “Prepared for …”.'),
-        field('Trip name', title, 'The big heading on their page. Leave it empty for “Your Sri Lanka itinerary”.'),
-        field('Client’s WhatsApp number', phone, 'Optional. Only for the Send on WhatsApp button here; the client never sees it.'),
-        h('div.field.tr-make', make, msg)),
-      bar);
+        tf('Client’s name', f.client, 'On their itinerary page (“Prepared for …”) and their thank-you card.'),
+        tf('Client’s WhatsApp number', f.phone, 'For the Send on WhatsApp buttons here; the client never sees it.'),
+        tf('Tour', f.tour, null, true),
+        tf('First day', f.from), tf('Last day', f.to),
+        tf('Travellers', f.people)),
+      drop.box,
+      h('div.field.tr-make', make, msg),
+      bar,
+      tourOptions());
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
-      if (!file) { toast('Choose the itinerary PDF first.', { bad: true }); return; }
+      const v = tripValues(f);
+      if (!v.client) { toast('Write the client’s name first.', { bad: true }); f.client.focus(); return; }
+      if (datesWrong(v)) { f.to.focus(); return; }
       make.disabled = true;
-      bar.hidden = false;
-      msg.textContent = 'Uploading…';
       try {
-        const r = await tripSend('/api/trips', '', file, { client: client.value, title: title.value, phone: phone.value, file: file.name },
-          p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; msg.textContent = p < 1 ? 'Uploading… ' + Math.round(p * 100) + '%' : 'Making the link…'; });
+        let r;
+        if (file) {
+          bar.hidden = false;
+          r = await tripSend('/api/trips', '', file, Object.assign(v, { file: file.name }),
+            p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; msg.textContent = p < 1 ? 'Uploading… ' + Math.round(p * 100) + '%' : 'Making the link…'; });
+        } else {
+          msg.textContent = 'Making the trip…';
+          r = await inqApi('POST', '/api/trips', '', v);
+        }
         trip.items.unshift(r.item);
-        trip.made = r.item.id;
-        viewTrips();
-        toast('Link ready for ' + tripName(r.item));
+        trip.form = false;
+        toast(file ? 'Trip made. The itinerary link is ready to send.' : 'Trip made for ' + tripName(r.item) + '. Add the itinerary when it’s ready.');
+        location.hash = '#/trips/' + r.item.id;
       } catch (e) {
         make.disabled = false;
         bar.hidden = true;
@@ -2535,128 +2651,698 @@
         toast(e.message, { bad: true });
       }
     });
+    const newCard = h('section.card.tr-new-card', { hidden: !(trip.form || !trip.items.length) },
+      h('div.card-head', h('h2', 'New client trip'), h('p.card-help', 'Or open the inquiry and click “Make a client trip”: their details come with it.')), form);
+    const newBtn = h('button.btn.gold', { type: 'button', onclick: () => {
+      trip.form = newCard.hidden;
+      newCard.hidden = !trip.form;
+      if (trip.form) { newCard.scrollIntoView({ block: 'nearest' }); f.client.focus(); }
+    } }, icon('plus'), 'New client trip');
 
-    // the link just made, ready to send
-    const made = trip.items.find(it => it.id === trip.made);
-    const ready = made ? h('section.card.tr-ready',
-      h('div.card-head', h('h2', 'Link ready'), h('p.card-help', 'For ', h('b', tripName(made)), '. Send it on WhatsApp, or copy it into an email.')),
-      h('div.tr-link', h('input', { type: 'text', readOnly: true, value: made.link, onfocus: e => e.target.select() }), tripButtons(made),
-        h('a.btn', { href: made.link + '?team', target: '_blank', rel: 'noopener', title: 'See the page the client sees (your visit isn’t counted)' }, icon('ext'), 'See their page'))) : null;
-    trip.made = 0;
-
-    // every link made
-    const q = h('input.search', { type: 'search', placeholder: 'Search names and trips…' });
+    // ---- every trip, by where it is
+    const q = h('input.search', { type: 'search', placeholder: 'Search names and tours…' });
+    const chips = h('div.seg.tr-filter');
     const list = h('div.doc-list.tr-list');
-    const draw = () => {
-      const s = q.value.trim().toLowerCase();
-      const rows = trip.items.filter(it => !s || [it.client, it.title, it.file_name, it.phone, it.created_by].join(' ').toLowerCase().includes(s));
-      if (!rows.length) {
-        list.replaceChildren(h('p.inq-empty', s ? 'Nothing matches that search.' : 'No links yet. Drop a PDF above to make the first one.'));
-        return;
-      }
-      list.replaceChildren(...rows.map(it => h('div.doc-row.team-row.tr-row' + (it.active ? '' : '.off'),
-        h('div.inq-av', tripName(it).trim().charAt(0).toUpperCase()),
+    const drawChips = () => chips.replaceChildren(...TRIP_FILTERS.map(([k, label, test]) => {
+      const n = trip.items.filter(test).length;
+      return h('button' + (trip.filter === k ? '.on' : '') + (k === 'thank' && n ? '.due' : ''),
+        { type: 'button', 'aria-pressed': trip.filter === k ? 'true' : 'false', onclick: () => { trip.filter = k; drawChips(); draw(); } }, label, h('b', String(n)));
+    }));
+    const row = it => {
+      const ph = tripPhase(it);
+      const go = toThank(it) ? h('a.btn.sm.gold', { href: '#/trips/' + it.id + (it.thanks ? '' : '/thanks') }, icon('heart'), it.thanks ? 'Send the card' : 'Make the card') : null;
+      return h('div.doc-row.team-row.tr-row' + (it.put_away ? '.off' : ''),
+        h('div.inq-av.tr-' + ph, tripName(it).trim().charAt(0).toUpperCase()),
         h('div.dr-text',
-          h('a.tr-name', { href: '#/trips/' + it.id }, tripName(it), it.client && it.title ? h('span.inq-country', ' · ' + it.title) : null,
-            it.active ? null : h('span.inq-pill', 'Off')),
-          h('small', [tripOpened(it), 'made ' + whenText(it.created) + (it.created_by ? ' by ' + it.created_by : '')].join(' · '))),
-        h('div.team-acts', it.active ? tripButtons(it, true) : null, h('a.btn.sm.ghost', { href: '#/trips/' + it.id }, 'Manage')))));
+          h('a.tr-name', { href: '#/trips/' + it.id }, tripName(it), it.tour ? h('span.inq-country', ' · ' + it.tour) : null),
+          h('small', [tripDates(it), phaseText(it)].filter(Boolean).join(' · ')),
+          h('span.tr-flags', pdfPill(it), thanksPill(it))),
+        h('div.team-acts', go, !go && it.has_pdf && it.active && ph !== 'done' ? tripButtons(it, true) : null,
+          h('a.btn.sm.ghost', { href: '#/trips/' + it.id }, 'Open')));
+    };
+    const draw = () => {
+      const [, , test, order, none] = TRIP_FILTERS.find(x => x[0] === trip.filter) || TRIP_FILTERS[0];
+      const s = q.value.trim().toLowerCase();
+      const rows = trip.items.filter(it => test(it) && (!s || [it.client, it.title, it.tour, it.phone, it.email, it.country, it.people, it.created_by].join(' ').toLowerCase().includes(s)));
+      if (order) rows.sort(order);
+      list.replaceChildren(...(rows.length ? rows.map(row) : [h('p.inq-empty', s ? 'Nothing matches that search.' : none)]));
     };
     q.addEventListener('input', debounce(draw, 120));
+    drawChips();
     draw();
 
-    // the free space for PDFs (1 GB): shown always, and as a warning when it's nearly full
+    // the free space for PDFs and photos (1 GB): shown always, and as a warning when it's nearly full
     const share = trip.space ? trip.used / trip.space : 0;
     const space = trip.space ? h('p.tr-space' + (share > 0.8 ? '.full' : ''),
       h('span.tr-meter', h('i', { style: { width: Math.min(100, Math.max(share ? 1 : 0, share * 100)).toFixed(1) + '%' } })),
-      'Space for PDFs: ' + kb(trip.used) + ' of ' + (trip.space >= 900 * 1048576 ? '1 GB' : kb(trip.space)) + ' used',
-      share > 0.8 ? '. Nearly full: delete the links of trips that are over.' : '') : null;
+      'Space for PDFs and photos: ' + kb(trip.used) + ' of ' + (trip.space >= 900 * 1048576 ? '1 GB' : kb(trip.space)) + ' used',
+      share > 0.8 ? '. Nearly full: open trips that are over and click “Put away”.' : '') : null;
 
-    main.replaceChildren(page('Website', 'Client trips', sub,
+    main.replaceChildren(page('Website', 'Client trips', lead,
       trip.on ? null : tripsBlocked({ setup: 'kv' }),
-      ready,
-      h('section.card', h('div.card-head', h('h2', 'New link')), form),
-      h('section.card', h('div.card-head.tr-head', h('h2', 'Links'), trip.items.length > 6 ? q : null), list),
+      newCard,
+      h('div.list-bar', chips, h('div.inq-tools', trip.items.length > 6 ? q : null, newBtn)),
+      list,
       space));
+    growAll(main);
   }
 
   function viewTrip(id) {
     const it = trip.items.find(x => x.id === id);
     if (!it) return notFound();
     const back = h('a', { href: '#/trips' }, 'Client trips');
-    const field = (label, input, help) => h('label.field', h('span.f-label', label), input, help ? h('span.f-help', help) : null);
     const put = item => { Object.assign(it, item); };
+    const again = () => viewTrip(id);
+    const ph = tripPhase(it);
+    const progress = bar => p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; };
 
-    // the details on their page
-    const client = h('input', { type: 'text', value: it.client });
-    const title = h('input', { type: 'text', value: it.title, placeholder: 'Your Sri Lanka itinerary' });
-    const phone = h('input', { type: 'text', value: it.phone });
-    const save = h('button.btn.sm', { type: 'submit', disabled: true }, 'Save');
+    // ---- the guests and their trip
+    const f = tripFields(it);
+    const save = h('button.btn.sm.gold', { type: 'submit', disabled: true }, 'Save');
+    const dirty = () => { save.disabled = Object.keys(f).every(k => f[k].value.trim() === String(it[k] || '').trim()); };
+    Object.keys(f).forEach(k => { f[k].addEventListener('input', dirty); f[k].addEventListener('change', dirty); });
     const details = h('form.fields',
-      field('Client’s name', client, 'Shown on their page as “Prepared for …”.'),
-      field('Trip name', title, 'The big heading on their page.'),
-      field('Client’s WhatsApp number', phone, 'Only for the Send on WhatsApp button.'),
-      h('div.field.tr-make', save));
-    const dirty = () => { save.disabled = client.value === it.client && title.value === it.title && phone.value === it.phone; };
-    [client, title, phone].forEach(i => i.addEventListener('input', dirty));
+      tf('Client’s name', f.client, 'On their itinerary page (“Prepared for …”) and their thank-you card.'),
+      tf('WhatsApp number', f.phone, 'For the Send on WhatsApp buttons; the client never sees it.'),
+      tf('Email', f.email), tf('Country', f.country),
+      tf('Tour', f.tour, null, true),
+      tf('First day', f.from), tf('Last day', f.to),
+      tf('Travellers', f.people),
+      tf('Itinerary heading', f.title, 'The big heading on their itinerary page. Empty: “Your Sri Lanka itinerary”.'),
+      tf('Notes for the team', f.note, null, true),
+      h('div.field.tr-make', save, it.inquiry ? h('a.small', { href: '#/inquiries/' + it.inquiry }, 'Their inquiry →') : null),
+      tourOptions());
     details.addEventListener('submit', async ev => {
       ev.preventDefault();
+      const v = tripValues(f);
+      if (datesWrong(v)) { f.to.focus(); return; }
       save.disabled = true;
       try {
-        put((await inqApi('PATCH', '/api/trips', '', { id: it.id, client: client.value, title: title.value, phone: phone.value })).item);
-        toast('Saved. Their page shows it straight away.');
-        viewTrip(id);
+        put((await inqApi('PATCH', '/api/trips', '', Object.assign({ id: it.id }, v))).item);
+        toast('Saved. Their pages show it straight away.');
+        again();
       } catch (e) { dirty(); toast(e.message, { bad: true }); }
     });
 
-    // a new version of the PDF, same link
-    const bar = h('div.tr-progress', { hidden: true }, h('i'));
-    const drop = pdfDrop('Drop the new PDF here, or click to choose it', async f => {
-      if (!await confirmBox('Replace the PDF?', '“' + f.name + '” takes the place of “' + (it.file_name || 'the old PDF') + '”. The link stays the same, so ' + (it.client || 'the client') + ' sees the new version as soon as it’s uploaded.', 'Replace')) return;
-      bar.hidden = false;
-      drop.show('Uploading ' + f.name + '…');
-      try {
-        put((await tripSend('/api/trips/pdf', '?id=' + it.id, f, { file: f.name }, p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; })).item);
-        toast('New PDF uploaded. The same link now shows it.');
-        viewTrip(id);
-      } catch (e) {
-        bar.hidden = true;
-        drop.show('Drop the new PDF here, or click to choose it');
-        toast(e.message, { bad: true });
+    // ---- the itinerary: the first PDF, or the link to send and a new version of the PDF
+    const pdfCard = () => {
+      const bar = h('div.tr-progress', { hidden: true }, h('i'));
+      if (!it.has_pdf) {
+        const text = 'Drop the itinerary PDF here, or click to choose it';
+        const drop = pdfDrop(text, async fl => {
+          bar.hidden = false;
+          drop.show('Uploading ' + fl.name + '…');
+          try {
+            put((await tripSend('/api/trips/pdf', '?id=' + it.id, fl, { file: fl.name }, progress(bar))).item);
+            toast('Itinerary uploaded. The link is ready to send.');
+            again();
+          } catch (e) { bar.hidden = true; drop.show(text); toast(e.message, { bad: true }); }
+        });
+        return h('section.card', h('div.card-head', h('h2', 'Itinerary'),
+          h('p.card-help', it.put_away ? 'Put away ' + whenText(it.put_away) + ': the PDF was removed to free space. Upload one again to use the link again.'
+            : 'Upload the PDF and the link is ready to send. They open it on their phone, save it, and share it with everyone travelling with them.')),
+        drop.box, bar);
       }
-    });
+      const text = 'Drop the new PDF here, or click to choose it';
+      const drop = pdfDrop(text, async fl => {
+        if (!await confirmBox('Replace the PDF?', '“' + fl.name + '” takes the place of “' + (it.file_name || 'the old PDF') + '”. The link stays the same, so ' + (it.client || 'the client') + ' sees the new version as soon as it’s uploaded.', 'Replace')) return;
+        bar.hidden = false;
+        drop.show('Uploading ' + fl.name + '…');
+        try {
+          put((await tripSend('/api/trips/pdf', '?id=' + it.id, fl, { file: fl.name }, progress(bar))).item);
+          toast('New PDF uploaded. The same link now shows it.');
+          again();
+        } catch (e) { bar.hidden = true; drop.show(text); toast(e.message, { bad: true }); }
+      });
+      const onOff = async () => {
+        const on = !it.active;
+        if (!on && !await confirmBox('Switch off the itinerary link?', 'Anyone who opens it sees “This itinerary has been put away” and a button to ask you on WhatsApp. You can switch it on again later.', 'Switch off')) return;
+        try {
+          put((await inqApi('PATCH', '/api/trips', '', { id: it.id, active: on })).item);
+          toast(on ? 'The link works again' : 'Link switched off');
+          again();
+        } catch (e) { toast(e.message, { bad: true }); }
+      };
+      return h('section.card', h('div.card-head', h('h2', 'Itinerary'),
+        h('p.card-help', tripOpened(it) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
+      it.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Anyone who opens it sees “This itinerary has been put away”.'),
+      h('div.tr-link', h('input', { type: 'text', readOnly: true, value: it.link, onfocus: e => e.target.select() }), it.active ? tripButtons(it) : null,
+        h('a.btn', { href: it.link + '?team', target: '_blank', rel: 'noopener', title: 'See the page the client sees (your visit isn’t counted)' }, icon('ext'), 'See their page')),
+      h('p.tr-file', icon('page'), h('b', it.file_name || 'itinerary.pdf'), ' · ' + kb(it.size) + (it.version > 1 ? ' · version ' + it.version : '')),
+      drop.box, bar,
+      h('p.tr-card-foot', h('span.f-help', 'Changed the itinerary? Upload the new PDF above: the link stays the same, so there’s nothing new to send.'),
+        h('button.btn.sm', { type: 'button', onclick: onOff }, it.active ? 'Switch off the link' : 'Switch the link on again')));
+    };
 
-    const onOff = async () => {
-      const on = !it.active;
-      if (!on && !await confirmBox('Switch off this link?', 'Anyone who opens it sees “This itinerary has been put away” and a button to ask you on WhatsApp. You can switch it on again later.', 'Switch off')) return;
+    // ---- the thank-you card: make it after the trip, send it, see what they did with it
+    const thanksCard = () => {
+      const edit = h('a.btn' + (it.thanks ? '' : '.gold'), { href: '#/trips/' + it.id + '/thanks' }, icon('heart'), it.thanks ? 'Change the card' : 'Make the card');
+      if (!it.thanks) {
+        return h('section.card.ty-card' + (toThank(it) ? '.due' : ''), h('div.card-head', h('h2', 'Thank-you card'),
+          h('p.card-help', ph === 'done'
+            ? 'The trip is over: make ' + (it.client || 'them') + ' a thank-you card, with photos of them, a few words and buttons to review us. They get it as a picture and as a page of their own.'
+            : 'After the trip' + (it.to ? ' (it ends on ' + SunbirdCard.dateLine(it.to, it.to) + ')' : '') + ', make them a thank-you card here: photos of them, a few words and buttons to review us.')),
+        h('div.tr-link', edit));
+      }
+      const mark = async (sent, quiet) => {
+        try {
+          put((await inqApi('PATCH', '/api/trips/thanks', '', { id: it.id, sent })).item);
+          if (!quiet) toast(sent ? 'Marked as thanked' : 'Marked as not sent yet');
+          again();
+        } catch (e) { toast(e.message, { bad: true }); }
+      };
+      const onOff = async () => {
+        const on = !it.thanks_on;
+        if (!on && !await confirmBox('Take their page down?', 'Anyone who opens their thank-you link sees “This page has been put away”. You can put it up again later.', 'Take it down')) return;
+        try {
+          put((await inqApi('PATCH', '/api/trips/thanks', '', { id: it.id, on })).item);
+          toast(on ? 'Their page is up again' : 'Their page is down');
+          again();
+        } catch (e) { toast(e.message, { bad: true }); }
+      };
+      const t = it.taps || {};
+      const taps = [['tripadvisor', 'Tripadvisor'], ['google', 'Google']].filter(([k]) => t[k] && t[k].n).map(([k, name]) => name + ' ' + plural(t[k].n, 'time'));
+      const facts = [
+        it.thanks_sent ? ['ok', 'Sent ' + whenText(it.thanks_sent)] : ['', 'Not sent yet'],
+        it.thanks_on ? (it.thanks_opens ? ['ok', 'Their page opened ' + plural(it.thanks_opens, 'time') + ' · last ' + whenText(it.thanks_last)] : ['', 'Their page isn’t opened yet'])
+          : ['off', 'Their page is down'],
+        taps.length ? ['ok', 'Review buttons tapped: ' + taps.join(' · ')] : null,
+      ].filter(Boolean);
+      const thumb = it.card_url && it.thanks_on ? h('a.ty-thumb', { href: '#/trips/' + it.id + '/thanks', title: 'Change the card' },
+        h('img', { src: it.card_url, alt: 'The card', onerror: e => { e.target.parentNode.remove(); } })) : null;
+      return h('section.card.ty-card' + (toThank(it) ? '.due' : ''), h('div.card-head', h('h2', 'Thank-you card'),
+        h('p.card-help', 'Their page: ', h('a', { href: it.thanks_link + '?team', target: '_blank', rel: 'noopener' }, it.thanks_link.replace(/^https?:\/\//, '')),
+          '. Link previews and your own visits through “See their page” aren’t counted.')),
+      h('div.ty-sum', thumb,
+        h('div.ty-sum-text',
+          h('ul.ty-facts', facts.map(([k, x]) => h('li' + (k ? '.' + k : ''), x))),
+          it.thanks_on ? h('div.tr-link',
+            h('a.btn.gold', { href: thanksWa(it), target: '_blank', rel: 'noopener', title: it.phone ? 'Opens WhatsApp with ' + it.phone : 'Opens WhatsApp: choose who to send it to', onclick: () => { if (!it.thanks_sent) mark(true, true); } }, icon('chat'), 'Send on WhatsApp'),
+            h('button.btn', { type: 'button', onclick: () => copyLink(it.thanks_link) }, icon('copy'), 'Copy link'),
+            h('a.btn', { href: it.thanks_link + '?team', target: '_blank', rel: 'noopener' }, icon('ext'), 'See their page')) : null,
+          h('div.tr-link', edit,
+            h('button.btn.sm.ghost', { type: 'button', onclick: () => mark(!it.thanks_sent) }, it.thanks_sent ? 'Mark as not sent yet' : 'Mark as thanked'),
+            h('button.btn.sm.ghost', { type: 'button', onclick: onOff }, it.thanks_on ? 'Take their page down' : 'Put their page up again')))));
+    };
+
+    // ---- the end: free the space, or delete it all
+    const files = (it.has_pdf ? it.size : 0) + (it.photo_bytes || 0);
+    const putAway = async () => {
+      if (!await confirmBox('Put this trip away?', 'The itinerary PDF and the thank-you photos are deleted for good, to free ' + kb(files) + ' of space. '
+        + 'The details, the notes and the card’s words stay here, and both their links then say the page has been put away.', 'Put away', true)) return;
       try {
-        put((await inqApi('PATCH', '/api/trips', '', { id: it.id, active: on })).item);
-        toast(on ? 'The link works again' : 'Link switched off');
-        viewTrip(id);
+        put((await inqApi('POST', '/api/trips/putaway', '?id=' + it.id)).item);
+        toast('Put away. ' + kb(files) + ' of space freed.');
+        again();
       } catch (e) { toast(e.message, { bad: true }); }
     };
     const del = async () => {
-      if (!await confirmBox('Delete this link and its PDF?', 'The PDF for ' + tripName(it) + ' is removed for good, and the link stops working. This can’t be undone.', 'Delete', true)) return;
+      if (!await confirmBox('Delete this trip?', 'Everything for ' + tripName(it) + ' is removed for good: the details and notes, the itinerary PDF, the thank-you card and its photos. Both their links stop working. This can’t be undone.', 'Delete', true)) return;
       try {
         await inqApi('DELETE', '/api/trips', '?id=' + it.id);
         trip.items = trip.items.filter(x => x !== it);
-        toast('Link and PDF deleted');
+        toast('Trip deleted');
         location.hash = '#/trips';
       } catch (e) { toast(e.message, { bad: true }); }
     };
 
-    main.replaceChildren(page(back, tripName(it), 'Made ' + fullDate(it.created) + (it.created_by ? ' by ' + it.created_by : ''),
-      it.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Anyone who opens it sees “This itinerary has been put away”.'),
-      h('section.card', h('div.card-head', h('h2', 'The link'), h('p.card-help', tripOpened(it) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
-        h('div.tr-link', h('input', { type: 'text', readOnly: true, value: it.link, onfocus: e => e.target.select() }), it.active ? tripButtons(it) : null,
-          h('a.btn', { href: it.link + '?team', target: '_blank', rel: 'noopener' }, icon('ext'), 'See their page'))),
-      h('section.card', h('div.card-head', h('h2', 'The PDF'),
-        h('p.card-help', h('b', it.file_name || 'itinerary.pdf'), ' · ' + kb(it.size) + ' · ' + (it.version > 1 ? 'replaced ' : 'uploaded ') + whenText(it.updated || it.created) + (it.updated_by ? ' by ' + it.updated_by : ''))),
-        drop.box, bar,
-        h('p.f-help', 'Changed the itinerary? Upload the new PDF here. The link stays the same, so there’s nothing new to send.')),
-      h('section.card', h('div.card-head', h('h2', 'Details')), details),
-      h('p.tr-end', h('button.btn.sm', { type: 'button', onclick: onOff }, it.active ? 'Switch off the link' : 'Switch the link on again'),
-        h('button.btn.sm.danger-text', { type: 'button', onclick: del }, 'Delete the link and PDF'))));
+    const cards = ph === 'done' ? [thanksCard(), pdfCard()] : [pdfCard(), thanksCard()];
+    main.replaceChildren(page(back, tripName(it), [it.tour, tripDates(it), phaseText(it)].filter(Boolean).join(' · '),
+      it.put_away ? h('div.note', h('b', 'Put away ' + whenText(it.put_away) + '. '), 'The PDF and photos were deleted to free space; the details and the card’s words are kept.') : null,
+      cards,
+      h('section.card', h('div.card-head', h('h2', 'Guests & trip'),
+        h('p.card-help', 'Made ' + fullDate(it.created) + (it.created_by ? ' by ' + it.created_by : '') + (it.updated_by && it.updated !== it.created ? ' · last changed by ' + it.updated_by + ' ' + whenText(it.updated) : ''))),
+      details),
+      h('p.tr-end', files > 0 ? h('button.btn.sm', { type: 'button', onclick: putAway }, 'Put away (free ' + kb(files) + ')') : null,
+        h('button.btn.sm.danger-text', { type: 'button', onclick: del }, 'Delete this trip'))));
+    growAll(main);
+  }
+
+  // ------------------------------------------------------------------ the thank-you card (a trip → Make the card)
+  // The card maker from the approved sketch (sketches/thank-you-card). card.js draws the card (the same drawing
+  // as the downloads), qr.js makes the review codes. The guests' photos are uploaded to the inquiry box with the
+  // trip (never into the website's files: those are public); the website's own photos can be added too. Saving
+  // keeps the words and the photo order with the trip, and a small picture of the card that WhatsApp shows as the
+  // link's preview. The inquiry box makes the guests' page from that (worker/src/thanks.js).
+  const TY_MAX = 20;
+  const TY_SITE = /^\/img\/[\w\-./]+\.(jpe?g|png|webp)$/i; // the website's photos the guests' page can show
+  const G_REVIEW = 'https://g.page/r/CV_D8_JaMmQ6EAI/review'; // until settings.txt has google_review
+  const tyUrls = new Map(); // "trip/photo" -> a blob: URL of the photo, so it's fetched once
+
+  // a guest photo comes through the sign-in as a blob: (so the card can still be saved as a picture)
+  function tyPhotoUrl(tripId, p) {
+    if (!p.id) return Promise.resolve(imgUrl(p.src));
+    const k = tripId + '/' + p.id;
+    if (!tyUrls.has(k)) {
+      tyUrls.set(k, fetch(inqBase() + '/api/trips/photo?id=' + tripId + '&photo=' + encodeURIComponent(p.id), { headers: { Authorization: 'Bearer ' + inqAuth.token } })
+        .then(r => { if (!r.ok) throw new Error('That photo could not be opened (' + r.status + ').'); return r.blob(); })
+        .then(b => URL.createObjectURL(b))
+        .catch(e => { tyUrls.delete(k); throw e; }));
+    }
+    return tyUrls.get(k);
+  }
+
+  // the links on the card, from settings.txt
+  async function siteLinks() {
+    let text = '';
+    try { await S.ready; text = await getText('content/settings.txt'); } catch (e) { /* the website isn't connected: the defaults */ }
+    const get = k => ((new RegExp('^' + k + ':[ \\t]*(.*)$', 'm').exec(text) || [])[1] || '').trim().replace(/^["']|["']$/g, '');
+    return { tripadvisor: get('tripadvisor'), google: get('google_review') || G_REVIEW, instagram: get('instagram'), facebook: get('facebook'), whatsapp: get('whatsapp') };
+  }
+
+  async function viewThanks(id) {
+    const it = trip.items.find(x => x.id === id);
+    if (!it) return notFound();
+    loading('Opening the card…');
+    const L = await siteLinks();
+    await SunbirdCard.load(imgUrl('/img/emblem.svg'));
+    if (location.hash !== '#/trips/' + id + '/thanks') return; // they went somewhere else meanwhile
+
+    // the card: what was saved, or a start made from the trip
+    const insta = /instagram\.com\/([^/?#]+)/.exec(L.instagram || '');
+    const st = Object.assign({
+      size: 'phone', opening: 'Thank you', subline: 'for travelling with us', names: it.client || '', tour: it.tour || '',
+      from: it.from || '', to: it.to || '', note: '', sign: 'The Sunbird Lanka Tours team',
+      social: true, handle: insta ? '@' + insta[1] : '', qrLine: 'Loved your trip? Leave us a review!', rating: true,
+      qr: !!L.tripadvisor, qrLink: L.tripadvisor, gqr: !!L.google, gLink: L.google,
+    }, it.thanks ? JSON.parse(JSON.stringify(it.thanks)) : {});
+    st.album = (st.album || []).filter(p => p.id || p.src);
+    // photos uploaded but not on the card yet (from another computer, or before a save): at the end
+    (it.photos || []).forEach(p => { if (!st.album.some(a => a.id === p.id)) st.album.push({ id: p.id, cx: 0.5, cy: 0.5, zoom: 1 }); });
+    const TEXT = ['opening', 'subline', 'names', 'tour', 'from', 'to', 'note', 'sign', 'handle', 'qrLine', 'qrLink', 'gLink'];
+    const CHECK = ['social', 'rating', 'qr', 'gqr'];
+    const payload = () => {
+      const o = { size: st.size };
+      TEXT.concat(CHECK).forEach(k => { o[k] = st[k]; });
+      o.album = st.album.map(p => Object.assign(p.id ? { id: p.id } : { src: p.src }, { cx: +(+p.cx).toFixed(4), cy: +(+p.cy).toFixed(4), zoom: +(+p.zoom).toFixed(3) }));
+      o.links = { instagram: L.instagram, facebook: L.facebook, whatsapp: L.whatsapp };
+      return o;
+    };
+    let snap = JSON.stringify(payload());
+
+    // the loaded photos (the card's is the album's first)
+    const imgs = new Map();
+    const keyOf = p => (p.id ? 'id:' + p.id : p.src);
+    Object.defineProperty(st, 'photo', {
+      enumerable: true,
+      get() { const p = st.album[0]; return p ? { img: imgs.get(keyOf(p)) || null, cx: p.cx, cy: p.cy, zoom: p.zoom } : {}; },
+    });
+
+    // ---- the form
+    const inp = (k, attrs) => h('input', Object.assign({ type: 'text', name: k, autocomplete: 'off' }, attrs));
+    const chk = (k, label, wide) => h('label.check.field' + (wide ? '.wide' : ''), h('input', { type: 'checkbox', name: k }), ' ' + label);
+    const noteHelp = h('span.f-help', 'Up to about four lines fit.');
+    const qrHelp = h('span.f-help'), gHelp = h('span.f-help');
+    const busy = h('span.small.ty-busy', { 'aria-live': 'polite' });
+    const albumEl = h('div.ty-album');
+    const albumCount = h('p.f-help.ty-album-count');
+    const zoom = h('input', { type: 'range', name: 'zoom', min: 1, max: 3, step: 0.01, value: 1 });
+    const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    const form = h('form.ty-form', { autocomplete: 'off', onsubmit: e => e.preventDefault() },
+      h('section.card', h('div.card-head', h('h2', 'Who it’s for')),
+        h('div.fields',
+          tf('Big words', inp('opening', { placeholder: 'Thank you' })),
+          tf('Guest names', inp('names', { placeholder: 'Anna & Tom' })),
+          tf('Small line under them', inp('subline', { placeholder: 'for travelling with us' }), 'The guest names go at the end of this line.', true),
+          tf('Tour', inp('tour', { list: 'tr-tours', placeholder: 'Pick a tour or type one' }), null, true),
+          tf('First day', inp('from', { type: 'date' })), tf('Last day', inp('to', { type: 'date' })))),
+      h('section.card', h('div.card-head', h('h2', 'Photos'),
+        h('p.card-help', 'Photos of the guests on their trip. The first one is on the card; their page plays them all as a slideshow. They are kept with this trip, not on the website.')),
+        h('div.ty-photo-row',
+          h('label.btn.gold', fileIn, icon('upload'), 'Upload their photos'),
+          h('button.btn', { type: 'button', onclick: () => pickSite() }, icon('photo'), 'Add the website’s photos'),
+          h('span.muted.small', 'or drop photos on the card'), busy),
+        albumEl, albumCount,
+        h('label.field.ty-zoom', h('span.f-label', 'Zoom (the photo on the card)'), zoom)),
+      h('section.card', h('div.card-head', h('h2', 'Your words')),
+        h('div.fields',
+          h('label.field.wide', h('span.f-label', 'Note'), h('textarea', { name: 'note', rows: 4, placeholder: 'A few words to them: what you enjoyed about their trip, a moment you remember…' }), noteHelp),
+          tf('Signed', inp('sign', { placeholder: 'The Sunbird Lanka Tours team' }), null, true))),
+      h('section.card', h('div.card-head', h('h2', 'Find us online'),
+        h('p.card-help', 'Next to the emblem: Instagram, Facebook and WhatsApp, your name on them, and the website.')),
+        h('div.fields',
+          chk('social', 'Show “Find us online”', true),
+          tf('Name under the icons', inp('handle', { spellcheck: false, placeholder: '@sunbirdtours.srilanka' }), null, true))),
+      h('section.card', h('div.card-head', h('h2', 'Reviews'),
+        h('p.card-help', 'The line and stars at the bottom, between the two QR codes that open your Tripadvisor and Google review pages. On their page the codes are buttons.')),
+        h('div.fields',
+          tf('Review line', inp('qrLine', { placeholder: 'Loved your trip? Leave us a review!' }), null, true),
+          chk('rating', 'Five stars under it', true),
+          chk('qr', 'Tripadvisor QR code'), chk('gqr', 'Google QR code'),
+          tf('Tripadvisor link', inp('qrLink', { spellcheck: false }), null, true),
+          tf('Google review link', inp('gLink', { spellcheck: false, placeholder: 'https://g.page/r/…/review' }), null, true))),
+      tourOptions());
+    form.elements.qrLink.parentNode.append(qrHelp);
+    form.elements.gLink.parentNode.append(gHelp);
+    TEXT.forEach(k => { form.elements[k].value = st[k] || ''; });
+    CHECK.forEach(k => { form.elements[k].checked = !!st[k]; });
+    const syncFields = () => {
+      form.elements.handle.disabled = !st.social;
+      form.elements.qrLink.disabled = !st.qr;
+      form.elements.gLink.disabled = !st.gqr;
+    };
+    syncFields();
+    form.addEventListener('input', e => {
+      const k = e.target.name;
+      if (TEXT.includes(k)) st[k] = e.target.value;
+      else if (CHECK.includes(k)) st[k] = e.target.checked;
+      else if (k === 'zoom') { if (st.album[0]) st.album[0].zoom = +e.target.value; }
+      else return;
+      syncFields(); redraw(); changedSoon();
+    });
+
+    // ---- the album
+    async function loadImgs() {
+      await Promise.all(st.album.map(async p => {
+        if (imgs.has(keyOf(p))) return;
+        const url = await tyPhotoUrl(it.id, p).catch(() => null);
+        if (!url) return;
+        const img = new Image();
+        img.src = url;
+        await img.decode().catch(() => {});
+        imgs.set(keyOf(p), img);
+      }));
+      redraw();
+    }
+    const tool = (label, title, fn, off) => h('button.ty-a-tool', { type: 'button', title, 'aria-label': title, disabled: !!off, onclick: fn }, label);
+    function renderAlbum() {
+      albumEl.replaceChildren(...st.album.map((p, i) => {
+        const im = h('img', { alt: '' });
+        tyPhotoUrl(it.id, p).then(u => { im.src = u; }).catch(() => im.classList.add('broken'));
+        return h('div.ty-a' + (i === 0 ? '.first' : ''),
+          h('button.ty-a-pic', { type: 'button', title: i ? 'Put this photo on the card' : 'This photo is on the card', onclick: () => move(i, 0) }, im),
+          h('span.ty-a-n', i === 0 ? 'On the card' : String(i + 1)),
+          p.id ? null : h('span.ty-a-site', 'Website'),
+          h('div.ty-a-tools',
+            tool('‹', 'Move earlier', () => move(i, i - 1), i === 0),
+            tool('›', 'Move later', () => move(i, i + 1), i === st.album.length - 1),
+            tool('×', p.id ? 'Delete this photo' : 'Take it off the card', () => removePhoto(p))));
+      }));
+      const n = st.album.length;
+      albumCount.textContent = n ? plural(n, 'photo') + ' · the first is on the card, their page plays them all in this order' : 'No photos yet';
+      zoom.value = st.album[0] ? st.album[0].zoom : 1;
+      zoom.disabled = !st.album[0];
+    }
+    function changed() { renderAlbum(); loadImgs(); changedSoon(); }
+    function move(i, j) {
+      if (j < 0 || j >= st.album.length || i === j) return;
+      const [p] = st.album.splice(i, 1);
+      st.album.splice(j, 0, p);
+      changed();
+    }
+    async function removePhoto(p) {
+      if (p.id) {
+        if (!await confirmBox('Delete this photo?', 'It comes off the card and their page, and is deleted for good.', 'Delete', true)) return;
+        try {
+          Object.assign(it, (await inqApi('DELETE', '/api/trips/photo', '?id=' + it.id + '&photo=' + encodeURIComponent(p.id))).item);
+        } catch (e) { toast(e.message, { bad: true }); return; }
+        // the saved card doesn't have it any more either
+        const s = JSON.parse(snap);
+        s.album = s.album.filter(a => a.id !== p.id);
+        snap = JSON.stringify(s);
+      }
+      const i = st.album.indexOf(p);
+      if (i >= 0) st.album.splice(i, 1);
+      changed();
+    }
+    // the guests' photos: made about 1800 px, sent to the inquiry box, and put before the website's photos
+    async function addFiles(files) {
+      const list = [...files].filter(fl => /^image\//.test(fl.type) || /\.(jpe?g|png|webp|heic)$/i.test(fl.name));
+      if (!list.length) return;
+      let failed = 0, full = false, last = null;
+      for (let n = 0; n < list.length; n++) {
+        if (st.album.length >= TY_MAX) { full = true; break; }
+        busy.textContent = 'Adding photo ' + (n + 1) + ' of ' + list.length + '…';
+        try {
+          const pic = await prepareImage(list[n], 'guests', 'jpg');
+          const r = await tripSend('/api/trips/photo', '?id=' + it.id, pic.blob, { w: pic.w, h: pic.h }, null, 'image/jpeg');
+          Object.assign(it, r.item);
+          tyUrls.set(it.id + '/' + r.photo.id, Promise.resolve(URL.createObjectURL(pic.blob)));
+          const at = st.album.findIndex(p => !p.id);
+          st.album.splice(at < 0 ? st.album.length : at, 0, { id: r.photo.id, cx: 0.5, cy: 0.5, zoom: 1 });
+          changed();
+        } catch (e) { failed++; last = e; console.warn(e); }
+      }
+      busy.textContent = '';
+      if (failed) toast(plural(failed, 'photo') + ' could not be added' + (last && last.status ? ': ' + last.message : '. Please use JPG or PNG (iPhone HEIC photos need to be saved as JPG first).'), { bad: true });
+      if (full) toast('A card holds ' + TY_MAX + ' photos at most.', { bad: true });
+    }
+    fileIn.addEventListener('change', () => { addFiles(fileIn.files); fileIn.value = ''; });
+    // the website's photos (chosen from the Photos library; nothing is uploaded to the website from here)
+    function pickSite() {
+      openPicker({ multi: true, folder: 'tours', noUpload: true }, picks => {
+        const add = [].concat(picks).filter(src => TY_SITE.test(src) && !st.album.some(p => p.src === src));
+        if (add.length < [].concat(picks).length) toast('Some of those photos are on the card already, or their file names don’t suit their page.', { bad: true });
+        add.slice(0, Math.max(0, TY_MAX - st.album.length)).forEach(src => st.album.push({ src, cx: 0.5, cy: 0.5, zoom: 1 }));
+        changed();
+      });
+    }
+
+    // ---- the card, drawn again on every change
+    const canvas = h('canvas');
+    const stage = h('div.ty-stage', canvas, h('div.ty-drop', 'Drop the photos here'));
+    const hint = h('p.muted.small.ty-hint');
+    ['dragenter', 'dragover'].forEach(t => stage.addEventListener(t, e => { e.preventDefault(); stage.classList.add('drop'); }));
+    ['dragleave', 'drop'].forEach(t => stage.addEventListener(t, () => stage.classList.remove('drop')));
+    stage.addEventListener('drop', e => { e.preventDefault(); addFiles(e.dataTransfer.files); });
+    // drag to move, wheel to zoom (the card's photo, on the photo part of the card only)
+    const toCard = e => { const r = canvas.getBoundingClientRect(); const k = SunbirdCard.W / r.width; return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k, k }; };
+    let lastPhoto = null, drag = null;
+    const onPhoto = e => {
+      const p = toCard(e), r = lastPhoto;
+      return st.photo.img && r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+    };
+    canvas.addEventListener('pointerdown', e => {
+      if (!onPhoto(e)) return;
+      drag = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture(e.pointerId); canvas.classList.add('grabbing');
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drag) { canvas.classList.toggle('grab', !!onPhoto(e)); return; }
+      const r = lastPhoto, k = toCard(e).k, p = st.album[0], img = st.photo.img;
+      const b = SunbirdCard.photoBox(img, r.w, r.h, p);
+      p.cx = b.cx - (e.clientX - drag.x) * k / b.w;
+      p.cy = b.cy - (e.clientY - drag.y) * k / b.h;
+      const c = SunbirdCard.photoBox(img, r.w, r.h, p); // kept inside the frame
+      p.cx = c.cx; p.cy = c.cy;
+      drag = { x: e.clientX, y: e.clientY };
+      redraw();
+    });
+    const end = () => { if (drag) { drag = null; canvas.classList.remove('grabbing'); changedSoon(); } };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    // the card beside the form (a wide window): scrolling on the photo zooms it. The card above the form (a narrow
+    // window, where it fills the page): scrolling moves the page, and pinching or Ctrl + scrolling zooms.
+    const stacked = () => !stage.parentNode || getComputedStyle(stage.parentNode).position !== 'sticky';
+    canvas.addEventListener('wheel', e => {
+      if (!onPhoto(e) || (stacked() && !e.ctrlKey && !e.metaKey)) return;
+      e.preventDefault();
+      const p = st.album[0];
+      p.zoom = Math.min(3, Math.max(1, p.zoom * Math.exp(-e.deltaY * 0.0015)));
+      zoom.value = p.zoom;
+      redraw(); changedSoon();
+    }, { passive: false });
+
+    const sizeBar = h('div.seg.ty-size',
+      h('button', { type: 'button', 'data-size': 'phone' }, 'For WhatsApp'),
+      h('button', { type: 'button', 'data-size': 'print' }, 'For print (5×7 in)'));
+    const markSize = () => sizeBar.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.size === st.size));
+    sizeBar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { st.size = b.dataset.size; markSize(); redraw(); changedSoon(); } });
+    markSize();
+
+    let queued = false;
+    function redraw() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (!canvas.isConnected) return;
+        const { W, H } = SunbirdCard.layout(st.size);
+        const cssW = stage.clientWidth || 420, dpr = Math.min(2, window.devicePixelRatio || 1);
+        canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssW * dpr * H / W);
+        const res = SunbirdCard.draw(canvas.getContext('2d'), st, canvas.width / W, { draft: true });
+        lastPhoto = res.photo;
+        hint.textContent = 'Drag the photo to move it · ' + (stacked() ? 'pinch or Ctrl + scroll on it to zoom' : 'scroll on it to zoom');
+        noteHelp.classList.toggle('warn', res.noteCut);
+        noteHelp.textContent = res.noteCut ? 'Too long: the end is cut off on the card. Please make it a little shorter.' : 'Up to about four lines fit.';
+        const ta = res.codes.qr || {}, gg = res.codes.gqr || {};
+        qrHelp.classList.toggle('warn', !!(ta.empty || ta.error));
+        qrHelp.textContent = ta.error ? 'This link is too long for a QR code.'
+          : ta.empty ? 'Paste your Tripadvisor link here. Until then the code is left off the card.'
+          : ta.version >= 7 ? 'A long link makes a busy code. It scans fine, but a short link would scan even more easily in print.' : '';
+        gHelp.classList.toggle('warn', !!(gg.empty || gg.error));
+        gHelp.textContent = gg.error ? 'This link is too long for a QR code.'
+          : gg.empty ? 'Paste your Google review link here. Until then the Google code is left off the card.'
+          : 'In your Google Business Profile, “Ask for reviews” gives this link.';
+      });
+    }
+    const ro = new ResizeObserver(() => { if (!stage.isConnected) ro.disconnect(); else redraw(); });
+    ro.observe(stage);
+    const fontsDone = () => { if (!canvas.isConnected) document.fonts.removeEventListener('loadingdone', fontsDone); else redraw(); };
+    document.fonts.addEventListener('loadingdone', fontsDone);
+
+    // ---- the card as a picture: the downloads, the preview, and the small one for link previews
+    async function setDpi(blob, dpi) {
+      const b = new Uint8Array(await blob.arrayBuffer());
+      // JFIF header: units at byte 13, x/y density at 14-17
+      if (b[2] === 0xFF && b[3] === 0xE0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+        b[13] = 1; b[14] = dpi >> 8; b[15] = dpi & 255; b[16] = dpi >> 8; b[17] = dpi & 255;
+      }
+      return new Blob([b], { type: 'image/jpeg' });
+    }
+    async function makeBlob(size, width, quality) {
+      const { W, H } = SunbirdCard.layout(size), scale = (width || SunbirdCard.SIZES[size].out) / W;
+      const c = document.createElement('canvas');
+      c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      SunbirdCard.draw(ctx, Object.assign({}, st, { size }), scale);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', quality || 0.92));
+      if (!blob) throw new Error('The card could not be made into a picture.');
+      return { blob: size === 'print' && !width ? await setDpi(blob, 300) : blob, width: c.width, height: c.height };
+    }
+    async function download(size) {
+      try {
+        const { blob } = await makeBlob(size);
+        const who = String(st.names || 'guests').toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'guests';
+        const a = h('a', { href: URL.createObjectURL(blob), download: 'thank-you-' + who + '-' + (size === 'print' ? 'print' : 'whatsapp') + '.jpg' });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (e) { toast(e.message, { bad: true }); }
+    }
+
+    // ---- the two full-screen views: the card alone, and their page on a phone
+    let lastFocus = null;
+    const openLayer = (el, focus) => {
+      lastFocus = document.activeElement;
+      el.hidden = false; document.body.classList.add('viewing');
+      requestAnimationFrame(() => el.classList.add('open'));
+      focus.focus();
+    };
+    const closeLayer = el => {
+      el.classList.remove('open'); document.body.classList.remove('viewing');
+      setTimeout(() => { el.hidden = true; }, 220);
+      if (lastFocus) lastFocus.focus();
+    };
+    const xBtn = (label, fn) => h('button.ty-x', { type: 'button', 'aria-label': label, title: label + ' (Esc)', onclick: fn }, icon('x'));
+    // the card alone: exactly the picture that gets downloaded
+    const viewImg = h('img', { alt: 'The thank-you card, as it will be sent' });
+    const viewCard = h('div.ty-view-card', viewImg);
+    const viewNote = h('p.ty-view-note');
+    const viewSize = h('div.seg',
+      h('button', { type: 'button', 'data-size': 'phone' }, 'For WhatsApp'),
+      h('button', { type: 'button', 'data-size': 'print' }, 'For print (5×7 in)'));
+    const viewX = xBtn('Close the preview', () => closeLayer(view));
+    const view = h('div.ty-view', { hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Card preview' },
+      h('div.ty-view-bar', viewSize, h('span.spacer'),
+        h('button.btn.gold', { type: 'button', onclick: () => download(st.size) }, icon('down'), 'Download'), viewX),
+      viewCard, viewNote);
+    let viewUrl = null, viewTurn = 0;
+    async function showView() {
+      viewSize.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.size === st.size));
+      const turn = ++viewTurn;
+      viewCard.classList.add('busy');
+      const { blob } = await makeBlob(st.size);
+      if (turn !== viewTurn) return; // a newer one is on its way
+      if (viewUrl) URL.revokeObjectURL(viewUrl);
+      viewUrl = URL.createObjectURL(blob);
+      viewImg.src = viewUrl;
+      await viewImg.decode().catch(() => {});
+      viewCard.classList.remove('busy');
+      const g = st.gqr && !String(st.gLink || '').trim(), t = st.qr && !String(st.qrLink || '').trim();
+      viewNote.textContent = g || t ? 'No ' + (g && t ? 'Tripadvisor or Google' : g ? 'Google' : 'Tripadvisor') + ' link yet, so that code is not on the card.' : '';
+    }
+    view.addEventListener('click', e => { if (e.target === view || e.target === viewCard) closeLayer(view); });
+    viewSize.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b || b.dataset.size === st.size) return;
+      st.size = b.dataset.size; markSize(); redraw(); changedSoon(); showView();
+    });
+    // their page, as it is saved, in a phone-sized frame (laid out at a real phone's size, then shrunk to fit)
+    const gframe = h('iframe', { title: 'Their page' });
+    const phoneBox = h('div.ty-phone-box', h('div.ty-phone', gframe));
+    const gstage = h('div.ty-gview-stage', phoneBox);
+    const phoneSize = h('p.ty-phone-size');
+    const gTitle = h('span.ty-gview-title');
+    const gOpen = h('a.btn', { target: '_blank', rel: 'noopener' }, icon('ext'), 'Open in a new tab');
+    const gX = xBtn('Close their page', () => { closeLayer(gview); setTimeout(() => { gframe.src = 'about:blank'; }, 230); });
+    const gview = h('div.ty-view.ty-gview', { hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Their page' },
+      h('div.ty-view-bar', gTitle, h('span.spacer'), gOpen, gX), gstage, phoneSize);
+    const fitPhone = () => {
+      if (gview.hidden) return;
+      const k = Math.min(1, (gstage.clientHeight - 22) / 864, (gstage.clientWidth - 40) / 410);
+      phoneBox.style.setProperty('--k', Math.max(0.2, k).toFixed(4));
+      phoneSize.textContent = k < 0.995 ? 'A 390 × 844 phone, shown at ' + Math.round(k * 100) + '% to fit this window' : 'A 390 × 844 phone';
+    };
+    const onResize = () => { if (!gview.isConnected) window.removeEventListener('resize', onResize); else fitPhone(); };
+    window.addEventListener('resize', onResize);
+    gview.addEventListener('click', e => { if (e.target === gview || e.target === gstage) gX.click(); });
+    const showGuest = () => {
+      if (!it.thanks) { toast('Save the card first: their page is made from the saved card.', { bad: true }); return; }
+      if (!it.thanks_on) { toast('Their page is down. Put it up again on the trip page to see it.', { bad: true }); return; }
+      gTitle.textContent = ed.isDirty() ? 'Their page as last saved: save to see your changes on it' : 'Their page, as it looks on a phone';
+      gOpen.href = it.thanks_link + '?team';
+      gframe.src = it.thanks_link + '?team&t=' + Date.now();
+      openLayer(gview, gX);
+      fitPhone();
+    };
+    const onKey = e => {
+      if (!view.isConnected) { document.removeEventListener('keydown', onKey); return; }
+      if (e.key !== 'Escape') return;
+      if (!view.hidden) closeLayer(view);
+      else if (!gview.hidden) gX.click();
+    };
+    document.addEventListener('keydown', onKey);
+
+    // ---- saving: the words and photo order, then the small picture WhatsApp shows with the link
+    const ed = {
+      isDirty: () => !it.thanks || JSON.stringify(payload()) !== snap,
+      discard: async () => {
+        if (!await confirmBox('Discard your changes?', it.thanks ? 'The card goes back to how it was last saved.' : 'Nothing of this card is kept (photos you uploaded stay with the trip).', 'Discard changes', true)) return;
+        if (!it.thanks) { setEditor(null); location.hash = '#/trips/' + it.id; return; }
+        viewThanks(id);
+      },
+      save: async () => {
+        const first = !it.thanks;
+        saveBarText.textContent = 'Saving…';
+        try {
+          const o = payload();
+          Object.assign(it, (await inqApi('PATCH', '/api/trips/thanks', '', { id: it.id, thanks: o })).item);
+          snap = JSON.stringify(o);
+          try {
+            const pic = await makeBlob('phone', 720, 0.86);
+            Object.assign(it, (await tripSend('/api/trips/card', '?id=' + it.id, pic.blob, null, null, 'image/jpeg')).item);
+          } catch (e) {
+            console.warn(e);
+            toast('The card is saved, but not its picture for WhatsApp’s link preview: ' + e.message, { bad: true });
+          }
+          toast(first ? 'Card saved, and their page is up. Send it from the trip page.' : 'Card saved. Their page shows it now.', { link: ['Back to the trip', '#/trips/' + it.id] });
+        } catch (e) { toast(e.message, { bad: true }); }
+        saveBarText.textContent = 'You have unsaved changes';
+        refreshSaveBar();
+      },
+    };
+
+    const back = h('a', { href: '#/trips/' + it.id }, tripName(it));
+    main.replaceChildren(page(back, 'Thank-you card', 'Photos of them and a few words. Save it, then send it from the trip page: they get their own page with the photos as a slideshow, and the card as a picture for WhatsApp or print.',
+      it.put_away ? h('div.note', h('b', 'This trip is put away. '), 'Its photos were deleted; new ones can be added.') : null,
+      h('div.ty-wrap', form,
+        h('aside.ty-side',
+          h('div.ty-bar', sizeBar,
+            h('div.ty-bar-btns',
+              h('button.btn', { type: 'button', onclick: () => { openLayer(view, viewX); showView(); } }, icon('eye'), 'Preview'),
+              h('button.btn', { type: 'button', onclick: showGuest }, icon('phone'), 'Their page'))),
+          stage,
+          hint,
+          h('div.ty-actions',
+            h('button.btn.gold', { type: 'button', onclick: () => download('phone') }, icon('down'), 'Download for WhatsApp'),
+            h('button.btn', { type: 'button', onclick: () => download('print') }, icon('down'), 'Download for print')),
+          h('p.muted.small.ty-sizes', 'WhatsApp: 1080 × 1350 px picture. Print: 1500 × 2100 px, 300 dpi (5 × 7 in).'))),
+      view, gview));
+    setEditor(ed);
+    renderAlbum();
+    redraw();
+    loadImgs();
   }
 
   // ------------------------------------------------------------------ planner
@@ -3360,6 +4046,7 @@
   function route() {
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/').map(decodeURIComponent);
     setEditor(null);
+    document.body.classList.remove('viewing'); // a full-screen view left open (the card maker's preview)
     document.querySelectorAll('.nav-link').forEach(a => {
       const r = a.getAttribute('data-route').replace(/^#\/?/, '');
       a.classList.toggle('on', r === '' ? parts[0] === '' : (parts.slice(0, r.split('/').length).join('/') === r));
@@ -3376,7 +4063,7 @@
     if (a === 'photos') return viewPhotos(b);
     if (a === 'inquiries') return viewInquiries(b).catch(showError);
     if (a === 'team') return viewTeam().catch(showError);
-    if (a === 'trips') return viewTrips(b).catch(showError);
+    if (a === 'trips') return viewTrips(b, c).catch(showError);
     if (a === 'planner') return viewPlanner(b, c).catch(showError);
     if (a === 'c' && c) return viewDoc(b, c).catch(showError);
     if (a === 'c') return viewCollection(b).catch(showError);
@@ -3473,6 +4160,13 @@
     // the number of new inquiries, next to Inquiries in the menu (the desktop app keeps it up to date itself)
     if (desk) startWatch();
     else if (inqBase() && inqAuth.token && !inq.items) loadInquiries().catch(e => { inq.error = e; });
+    // the client trips, for "2 to thank" on the home page
+    if (inqBase() && inqAuth.token && !trip.items) {
+      loadTrips().then(() => {
+        const t = document.querySelector('.tile-card[href="#/trips"] .tc-count');
+        if (t) t.textContent = tripTile();
+      }).catch(() => { /* Client trips says why when it's opened */ });
+    }
     watchVersion();
   }
 

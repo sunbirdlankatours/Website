@@ -6,11 +6,13 @@ main = "src/index.js"
 compatibility_date = "2026-05-01"
 workers_dev = true
 preview_urls = false
-# client trips (src/trips.js): the links sent to clients live on the website's own address. This route sends
-# sunbirdtours.lk/itinerary/… to the Worker; the rest of sunbirdtours.lk stays the website on Cloudflare Pages.
+# client trips (src/trips.js, src/thanks.js): the links sent to clients live on the website's own address. These
+# routes send sunbirdtours.lk/itinerary/… and /thanks/… to the Worker; the rest of sunbirdtours.lk stays the
+# website on Cloudflare Pages.
 # (Not /trip/: those are old WordPress tour addresses that redirect to the new tours.)
 routes = [
   { pattern = "sunbirdtours.lk/itinerary/*", zone_name = "sunbirdtours.lk" },
+  { pattern = "sunbirdtours.lk/thanks/*", zone_name = "sunbirdtours.lk" },
 ]
 
 [observability]
@@ -29,8 +31,8 @@ binding = "DB"
 database_name = "sunbird-inquiries"
 database_id = "85f119bf-43d2-4802-a973-9815f1638f42"
 
-# client trips (src/trips.js): the itinerary PDFs, kept in Workers KV (free, no card) and not in the website's
-# files (those are public). Made with:  npx wrangler kv namespace create sunbird-trips
+# client trips (src/trips.js, src/thanks.js): the itinerary PDFs and the thank-you photos, kept in Workers KV
+# (free, no card) and not in the website's files (those are public). Made with:  npx wrangler kv namespace create sunbird-trips
 [[kv_namespaces]]
 binding = "TRIPS"
 id = "2e1a81387832483fbdb3180cac78d644"

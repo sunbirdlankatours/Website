@@ -1,35 +1,43 @@
-/* Client trips: the itinerary PDFs the team sends to a client as a link, to share on WhatsApp.
+/* Client trips: one record for each booked client, with everything the team sends them.
 
-   The team uploads a PDF in the admin panel (Client trips) and gets a link like
-   sunbirdtours.lk/itinerary/k7m2x9pqrs. The client opens it on their phone and sees the Sunbird logo for a
-   moment, then the PDF itself, page after page (drawn by PDF.js, so Android shows it too), with only a small
-   round "save" button. WhatsApp's link preview shows their name and the Sigiriya photo.
+   - The guests and their trip: names, WhatsApp, email, country, tour, dates, travellers, the team's notes,
+     and the inquiry it came from.
+   - Their itinerary: the team uploads the PDF in the admin panel (Client trips) and gets a link like
+     sunbirdtours.lk/itinerary/k7m2x9pqrs. The client opens it on their phone and sees the Sunbird logo for a
+     moment, then the PDF itself, page after page (drawn by PDF.js, so Android shows it too), with only a small
+     round "save" button. WhatsApp's link preview shows their name and the Sigiriya photo.
+   - Their thank-you card after the trip, with the same key: sunbirdtours.lk/thanks/k7m2x9pqrs (thanks.js).
 
-   The PDFs are kept in Workers KV (the TRIPS binding in wrangler.toml: free, no card needed), never in the
-   website's files, because those are public on GitHub. The list of links is in the D1 table "trips".
+   The PDFs and photos are kept in Workers KV (the TRIPS binding in wrangler.toml: free, no card needed), never
+   in the website's files, because those are public on GitHub. The trips themselves are in the D1 table "trips".
    Each version of a PDF gets a key of its own (itineraries/<key>/v2.pdf), and the old one is deleted: KV may
    keep an old copy of a CHANGED key for a minute around the world, but a new key shows everywhere at once.
 
    Team members who are signed in (Authorization: Bearer <pass>):
-     GET    /api/trips              every link, newest first
-     POST   /api/trips              body: the PDF, header X-Trip: {client, title, phone, file}  → {item}
-     POST   /api/trips/pdf?id=N     body: a new PDF for the same link, header X-Trip: {file}     → {item}
-     PATCH  /api/trips              {id, client?, title?, phone?, active?}                    → {item}
-     DELETE /api/trips?id=N         the link and its PDF, for good
+     GET    /api/trips              every trip, newest first
+     POST   /api/trips              a new trip: either JSON {client, phone, email, country, tour, from, to,
+                                    people, note, inquiry, title}, or the PDF as the body with those details in
+                                    the X-Trip header (plus file: its name)                       → {item}
+     POST   /api/trips/pdf?id=N     body: the trip's (new) PDF, header X-Trip: {file}  → {item}  same link
+     PATCH  /api/trips              {id, any of the details above, active?}           → {item}
+     POST   /api/trips/putaway?id=N removes the PDF and photos to free the space, keeps the details → {item}
+     DELETE /api/trips?id=N         the trip, its PDF and photos, for good
+   The thank-you card and its photos: see thanks.js.
    Anyone with the link (sunbirdtours.lk/itinerary/* is routed to this Worker, see wrangler.toml):
      GET    /itinerary/<key>                 the client's page
      GET    /itinerary/<key>/itinerary.pdf   the PDF (?download=1 saves it instead of opening it) */
 
-import { stop, json, iso } from "./common.js";
+import { stop, json, iso, readJson } from "./common.js";
 
 export const PATH = "/itinerary";
 const MAX_PDF = 25 * 1048576;   // the biggest PDF the team may upload (the most KV keeps under one key)
 const SPACE = 950 * 1048576;    // KV's free plan holds 1 GB in all; this leaves a little to spare
 const KEY_CHARS = "abcdefghijkmnpqrstuvwxyz23456789"; // no 0/o, 1/l: easy to read out on the phone
 const KEY_LEN = 10;
-const KEY_RX = /^[a-z0-9]{6,32}$/;
+export const KEY_RX = /^[a-z0-9]{6,32}$/;
 // link previewers and robots: their visits aren't counted as the client opening the link
-const ROBOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|facebookcatalog|whatsapp|telegram|skype|discord|slack|linkedin|pinterest|embedly|vkshare|headless|curl|wget|python|node|undici|okhttp|go-http|java\//i;
+export const ROBOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|facebookcatalog|whatsapp|telegram|skype|discord|slack|linkedin|pinterest|embedly|vkshare|headless|curl|wget|python|node|undici|okhttp|go-http|java\//i;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const tables = db => [
   db.prepare(`CREATE TABLE IF NOT EXISTS trips (
@@ -51,43 +59,102 @@ export const tables = db => [
   )`),
 ];
 
-// ------------------------------------------------------------------ small helpers
-const line = (v, max) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max);
-const cleanPhone = v => line(v, 40).replace(/[^\d+\-() ]/g, "");
-const fileKey = (slug, version) => "itineraries/" + slug + "/v" + version + ".pdf";
-const siteUrl = env => String(env.SITE_URL || "https://sunbirdtours.lk").replace(/\/+$/, "");
-const linkBase = env => String(env.TRIP_BASE || siteUrl(env) + PATH + "/");
-const whatsapp = env => String(env.WHATSAPP || "94766800130").replace(/\D/g, "");
+// The columns added since the first version (2026-12-04: the guests' details and the thank-you card). D1 can't
+// "ADD COLUMN IF NOT EXISTS", so the ones a database doesn't have yet are added once, the first time it's used.
+const COLUMNS = {
+  email: "TEXT NOT NULL DEFAULT ''", country: "TEXT NOT NULL DEFAULT ''", tour: "TEXT NOT NULL DEFAULT ''",
+  date_from: "TEXT NOT NULL DEFAULT ''", date_to: "TEXT NOT NULL DEFAULT ''", people: "TEXT NOT NULL DEFAULT ''",
+  note: "TEXT NOT NULL DEFAULT ''", inquiry: "INTEGER NOT NULL DEFAULT 0",
+  thanks: "TEXT NOT NULL DEFAULT ''",          // the card's words and photo order (JSON), '' = not made yet
+  thanks_on: "INTEGER NOT NULL DEFAULT 0",      // the guest page is live
+  thanks_sent: "TEXT NOT NULL DEFAULT ''",      // when the team first sent it (or marked them thanked)
+  thanks_opens: "INTEGER NOT NULL DEFAULT 0", thanks_last: "TEXT NOT NULL DEFAULT ''",
+  taps: "TEXT NOT NULL DEFAULT ''",             // review buttons tapped on the guest page (JSON)
+  photos: "TEXT NOT NULL DEFAULT ''",           // the uploaded photos (JSON): [{id, size, w, h}]
+  photo_bytes: "INTEGER NOT NULL DEFAULT 0",
+  card_v: "INTEGER NOT NULL DEFAULT 0", card_size: "INTEGER NOT NULL DEFAULT 0", // the card picture (link previews)
+  put_away: "TEXT NOT NULL DEFAULT ''",         // when the PDF and photos were removed to free the space
+};
+let upgraded = null;
+export function upgrade(db) {
+  if (!upgraded) {
+    upgraded = (async () => {
+      const have = new Set(((await db.prepare("PRAGMA table_info(trips)").all()).results || []).map(c => c.name));
+      for (const k of Object.keys(COLUMNS)) {
+        if (have.has(k)) continue;
+        // two first visits at the same moment may both try: "duplicate column" then just means it's done
+        await db.prepare(`ALTER TABLE trips ADD COLUMN ${k} ${COLUMNS[k]}`).run()
+          .catch(e => { if (!/duplicate column/i.test(String(e && e.message))) throw e; });
+      }
+    })().catch(e => { upgraded = null; throw e; });
+  }
+  return upgraded;
+}
 
-function store(env) {
+// ------------------------------------------------------------------ small helpers
+export const line = (v, max) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max);
+const cleanPhone = v => line(v, 40).replace(/[^\d+\-() ]/g, "");
+const day = v => (DAY.test(String(v || "")) ? String(v) : "");
+export const parse = (s, empty) => { try { const v = s ? JSON.parse(s) : empty; return v == null ? empty : v; } catch (e) { return empty; } };
+const fileKey = (slug, version) => "itineraries/" + slug + "/v" + version + ".pdf";
+export const photoKey = (slug, id) => "thanks/" + slug + "/" + id + ".jpg";
+export const cardKey = (slug, v) => "thanks/" + slug + "/card-" + v + ".jpg";
+export const siteUrl = env => String(env.SITE_URL || "https://sunbirdtours.lk").replace(/\/+$/, "");
+const linkBase = env => String(env.TRIP_BASE || siteUrl(env) + PATH + "/");
+export const thanksBase = env => String(env.THANKS_BASE || siteUrl(env) + "/thanks/");
+export const whatsapp = env => String(env.WHATSAPP || "94766800130").replace(/\D/g, "");
+
+export function store(env) {
   if (!env.TRIPS) {
     stop(503, "Client trips aren’t switched on yet: the inquiry box needs its KV space for the PDFs (TRIPS, see README.md → Client trips).", { setup: "kv" });
   }
   return env.TRIPS;
 }
 
-const usedSpace = async db => ((await db.prepare("SELECT COALESCE(SUM(size), 0) AS used FROM trips").first()) || {}).used || 0;
+const usedSpace = async db => ((await db.prepare("SELECT COALESCE(SUM(size + photo_bytes + card_size), 0) AS used FROM trips").first()) || {}).used || 0;
 
 // the free KV space is 1 GB: say so before it's full, rather than failing halfway
-async function roomFor(db, bytes, freed = 0) {
+export async function roomFor(db, bytes, freed = 0) {
   if (await usedSpace(db) - freed + bytes > SPACE) {
-    stop(507, "The space for PDFs is full (1 GB). Delete the links of trips that are over, then try again.", { full: true });
+    stop(507, "The space for PDFs and photos is full (1 GB). Put away or delete trips that are over, then try again.", { full: true });
   }
 }
 
-function newSlug() {
+export function newSlug() {
   const b = crypto.getRandomValues(new Uint8Array(KEY_LEN));
   return [...b].map(x => KEY_CHARS[x & 31]).join(""); // 32 letters: every byte maps evenly
 }
 
-const out = (r, env) => ({
-  id: r.id, slug: r.slug, link: linkBase(env) + r.slug, client: r.client, title: r.title, phone: r.phone,
-  file_name: r.file_name, size: r.size, version: r.version, active: !!r.active, opens: r.opens, last_open: r.last_open,
-  created: r.created, created_by: r.created_by, updated: r.updated, updated_by: r.updated_by,
-});
+export const out = (r, env) => {
+  const has = r.version > 0 && r.size > 0;
+  return {
+    id: r.id, slug: r.slug, link: linkBase(env) + r.slug, client: r.client, title: r.title, phone: r.phone,
+    email: r.email, country: r.country, tour: r.tour, from: r.date_from, to: r.date_to, people: r.people, note: r.note,
+    inquiry: r.inquiry || 0,
+    has_pdf: has, file_name: has ? r.file_name : "", size: r.size, version: r.version, active: !!r.active,
+    opens: r.opens, last_open: r.last_open,
+    thanks: parse(r.thanks, null), thanks_on: !!r.thanks_on, thanks_link: thanksBase(env) + r.slug,
+    thanks_sent: r.thanks_sent, thanks_opens: r.thanks_opens, thanks_last: r.thanks_last, taps: parse(r.taps, {}),
+    photos: parse(r.photos, []), photo_bytes: r.photo_bytes,
+    card_v: r.card_v, card_url: r.card_v ? thanksBase(env) + r.slug + "/card-" + r.card_v + ".jpg" : "",
+    put_away: r.put_away,
+    created: r.created, created_by: r.created_by, updated: r.updated, updated_by: r.updated_by,
+  };
+};
+
+// the guests' details, from what the admin panel sent; anything not sent stays as it was (row)
+function details(b, row) {
+  const pick = (k, clean, col) => (b[k] != null ? clean(b[k]) : row[col || k]);
+  return {
+    client: pick("client", v => line(v, 120)), title: pick("title", v => line(v, 160)), phone: pick("phone", cleanPhone),
+    email: pick("email", v => line(v, 200)), country: pick("country", v => line(v, 80)), tour: pick("tour", v => line(v, 160)),
+    date_from: pick("from", day, "date_from"), date_to: pick("to", day, "date_to"), people: pick("people", v => line(v, 120)),
+    note: pick("note", v => String(v).replace(/\r/g, "").trim().slice(0, 4000)),
+  };
+}
 
 // what the admin panel sends with a PDF, in the X-Trip header (URI-encoded JSON, so any name fits)
-function tripMeta(request) {
+export function tripMeta(request) {
   const raw = request.headers.get("X-Trip") || "";
   if (raw.length > 6000) stop(400, "Those details are too long.");
   try {
@@ -114,75 +181,110 @@ export async function list({ env, db }) {
   return json({ items: rows.map(r => out(r, env)), on: !!env.TRIPS, used: await usedSpace(db), space: SPACE });
 }
 
+// a new trip: with its PDF (the body, details in X-Trip), or only the details (JSON) and the PDF later
 export async function add({ request, env, db }, me) {
-  const files = store(env);
-  const m = tripMeta(request);
-  const pdf = await readPdf(request);
-  await roomFor(db, pdf.byteLength);
+  const withPdf = /application\/pdf/i.test(request.headers.get("Content-Type") || "");
+  const m = withPdf ? tripMeta(request) : await readJson(request);
+  const files = withPdf ? store(env) : null;
+  const pdf = withPdf ? await readPdf(request) : null;
+  if (pdf) await roomFor(db, pdf.byteLength);
+  const inquiry = Math.max(0, Math.floor(Number(m.inquiry) || 0));
+  if (inquiry) { // one trip per inquiry: a second click opens the first
+    const had = await db.prepare("SELECT * FROM trips WHERE inquiry = ? LIMIT 1").bind(inquiry).first();
+    if (had) return json({ item: out(had, env), existed: true });
+  }
+  const d = details(m, {});
   const who = me.name || me.email;
   const now = iso();
   for (let attempt = 0; attempt < 3; attempt++) {
     const slug = newSlug();
     if (await db.prepare("SELECT id FROM trips WHERE slug = ?").bind(slug).first()) continue; // (one in a million million)
-    await files.put(fileKey(slug, 1), pdf);
+    if (pdf) await files.put(fileKey(slug, 1), pdf);
     try {
       const r = await db.prepare(
-        "INSERT INTO trips (slug, client, title, phone, file_name, size, created, created_by, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *"
-      ).bind(slug, line(m.client, 120), line(m.title, 160), cleanPhone(m.phone), line(m.file, 200), pdf.byteLength, now, who, now, who).first();
+        `INSERT INTO trips (slug, client, title, phone, email, country, tour, date_from, date_to, people, note, inquiry,
+          file_name, size, version, created, created_by, updated, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`
+      ).bind(slug, d.client || "", d.title || "", d.phone || "", d.email || "", d.country || "", d.tour || "",
+        d.date_from || "", d.date_to || "", d.people || "", d.note || "", inquiry,
+        pdf ? line(m.file, 200) : "", pdf ? pdf.byteLength : 0, pdf ? 1 : 0, now, who, now, who).first();
       return json({ item: out(r, env) });
     } catch (e) {
-      await files.delete(fileKey(slug, 1)).catch(() => {});
+      if (pdf) await files.delete(fileKey(slug, 1)).catch(() => {});
       throw e;
     }
   }
-  stop(500, "Could not make a new link. Please try again.");
+  stop(500, "Could not make a new trip. Please try again.");
 }
 
-async function rowOf(db, id) {
-  if (!id) stop(400, "Which link?");
+export async function rowOf(db, id) {
+  if (!id) stop(400, "Which trip?");
   const r = await db.prepare("SELECT * FROM trips WHERE id = ?").bind(id).first();
-  if (!r) stop(404, "That link isn’t there any more.");
+  if (!r) stop(404, "That trip isn’t there any more.");
   return r;
 }
 
+// the trip's PDF: the first one, or a new version (the link stays the same)
 export async function replacePdf({ request, url, env, db }, me) {
   const files = store(env);
   const row = await rowOf(db, Number(url.searchParams.get("id")));
   const m = tripMeta(request);
   const pdf = await readPdf(request);
-  await roomFor(db, pdf.byteLength, row.size);
+  const had = row.version > 0 && row.size > 0;
+  await roomFor(db, pdf.byteLength, had ? row.size : 0);
   const v = row.version + 1;
   await files.put(fileKey(row.slug, v), pdf); // a key of its own, so it shows everywhere at once
   const r = await db.prepare(
-    "UPDATE trips SET file_name = ?, size = ?, version = ?, updated = ?, updated_by = ? WHERE id = ? AND version = ? RETURNING *"
+    "UPDATE trips SET file_name = ?, size = ?, version = ?, active = 1, put_away = '', updated = ?, updated_by = ? WHERE id = ? AND version = ? RETURNING *"
   ).bind(line(m.file, 200) || row.file_name, pdf.byteLength, v, iso(), me.name || me.email, row.id, row.version).first();
   if (!r) {
     await files.delete(fileKey(row.slug, v)).catch(() => {});
-    stop(409, "Someone else changed this PDF at the same moment. Open the link again to see which PDF it has now.");
+    stop(409, "Someone else changed this PDF at the same moment. Open the trip again to see which PDF it has now.");
   }
-  await files.delete(fileKey(row.slug, row.version)).catch(e => console.error(e)); // the old version
+  if (had) await files.delete(fileKey(row.slug, row.version)).catch(e => console.error(e)); // the old version
   return json({ item: out(r, env) });
 }
 
 export async function change({ request, env, db }, me) {
-  let b;
-  try { b = await request.json(); } catch (e) { stop(400, "Could not read what was sent."); }
-  const row = await rowOf(db, Number(b && b.id));
+  const b = await readJson(request);
+  const row = await rowOf(db, Number(b.id));
+  const d = details(b, row);
   const r = await db.prepare(
-    "UPDATE trips SET client = ?, title = ?, phone = ?, active = ?, updated = ?, updated_by = ? WHERE id = ? RETURNING *"
+    `UPDATE trips SET client = ?, title = ?, phone = ?, email = ?, country = ?, tour = ?, date_from = ?, date_to = ?,
+      people = ?, note = ?, active = ?, updated = ?, updated_by = ? WHERE id = ? RETURNING *`
   ).bind(
-    b.client != null ? line(b.client, 120) : row.client,
-    b.title != null ? line(b.title, 160) : row.title,
-    b.phone != null ? cleanPhone(b.phone) : row.phone,
+    d.client, d.title, d.phone, d.email, d.country, d.tour, d.date_from, d.date_to, d.people, d.note,
     b.active != null ? (b.active ? 1 : 0) : row.active,
     iso(), me.name || me.email, row.id,
   ).first();
   return json({ item: out(r, env) });
 }
 
+// every file a trip keeps in KV: its PDF, the thank-you photos and the card picture
+function keysOf(row) {
+  const keys = [];
+  if (row.version > 0 && row.size > 0) keys.push(fileKey(row.slug, row.version));
+  for (const p of parse(row.photos, [])) if (p && p.id) keys.push(photoKey(row.slug, p.id));
+  if (row.card_v) keys.push(cardKey(row.slug, row.card_v));
+  return keys;
+}
+
+// after a trip, the files can go to make room: the details and the card's words stay, both links say "put away"
+export async function putAway({ url, env, db }, me) {
+  const row = await rowOf(db, Number(url.searchParams.get("id")));
+  if (env.TRIPS) await Promise.all(keysOf(row).map(k => env.TRIPS.delete(k).catch(e => console.error(e))));
+  const thanks = parse(row.thanks, null);
+  if (thanks && Array.isArray(thanks.album)) thanks.album = thanks.album.filter(p => !p.id); // the site's own photos may stay
+  const r = await db.prepare(
+    `UPDATE trips SET size = 0, active = 0, photos = '', photo_bytes = 0, card_v = 0, card_size = 0, thanks_on = 0,
+      thanks = ?, put_away = ?, updated = ?, updated_by = ? WHERE id = ? RETURNING *`
+  ).bind(thanks ? JSON.stringify(thanks) : "", iso(), iso(), me.name || me.email, row.id).first();
+  return json({ item: out(r, env) });
+}
+
 export async function remove({ url, env, db }) {
   const row = await rowOf(db, Number(url.searchParams.get("id")));
-  if (env.TRIPS) await env.TRIPS.delete(fileKey(row.slug, row.version));
+  if (env.TRIPS) await Promise.all(keysOf(row).map(k => env.TRIPS.delete(k)));
   await db.prepare("DELETE FROM trips WHERE id = ?").bind(row.id).run();
   return json({ ok: true });
 }
@@ -206,6 +308,7 @@ export async function visit(request, env, ctx, ready) {
     const row = await env.DB.prepare("SELECT * FROM trips WHERE slug = ?").bind(slug).first();
     if (!row) return page(env, nonce, m, gone(env, "notfound"), 404);
     if (!row.active) return page(env, nonce, m, gone(env, "off", row), 410);
+    if (!(row.version > 0 && row.size > 0)) return page(env, nonce, m, gone(env, "notyet", row), 404); // a trip with no PDF yet
     if (sub) return await servePdf(request, env, url, row);
 
     // the client (not a link preview, not the team checking it) opened the link
@@ -245,7 +348,7 @@ async function servePdf(request, env, url, row) {
 }
 
 // ------------------------------------------------------------------ the pages
-const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const waLink = (num, text) => "https://wa.me/" + num + "?text=" + encodeURIComponent(text);
 
 const PDFJS = "/js/pdfjs-6.5.438/"; // PDF.js (Mozilla), kept with the website's files: static/js/pdfjs-*/README.txt
@@ -264,7 +367,8 @@ ${p.url ? `<meta property="og:url" content="${esc(p.url)}">\n` : ""}<meta proper
 <meta name="twitter:card" content="summary_large_image">`;
 };
 
-function send(method, html, status, csp) {
+// frame: who may show the page in a frame (only the team's own view of a thank-you page, in the admin panel)
+export function send(method, html, status, csp, frame = "'none'") {
   return new Response(method === "HEAD" ? null : html, {
     status,
     headers: {
@@ -273,13 +377,13 @@ function send(method, html, status, csp) {
       "X-Robots-Tag": "noindex, nofollow, noarchive",
       "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": ["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", ...csp].join("; "),
+      "Content-Security-Policy": ["default-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors " + frame, ...csp].join("; "),
     },
   });
 }
 
 // the "switched off" and "not found" pages: {title, desc, url, body, script}
-function page(env, nonce, method, p, status) {
+export function page(env, nonce, method, p, status) {
   const site = siteUrl(env);
   const html = `<!doctype html>
 <html lang="en">
@@ -499,25 +603,31 @@ body{margin:0;min-height:100vh;background:#e9e6de;font:500 16px/1.5 system-ui,-a
 `;
 
 function gone(env, why, row) {
-  const site = siteUrl(env);
-  const wa = waLink(whatsapp(env), why === "off" && row
-    ? `Hello Sunbird, the link to my itinerary${row.client ? " (" + row.client + ")" : ""} isn’t working any more. Could you send me the latest one?`
-    : "Hello Sunbird, I have a link to an itinerary that isn’t working. Could you help?");
   const words = {
     off: ["This itinerary has been put away", "We switched this link off, usually because a newer version of the plan was sent. Ask us on WhatsApp and we’ll send you the latest one."],
+    notyet: ["Your itinerary is nearly ready", "We’re still putting the finishing touches to your plan, and we’ll send it to you as soon as it’s ready. Ask us on WhatsApp if you have a question in the meantime."],
     notfound: ["We couldn’t find this itinerary", "The link may be cut short or mistyped. Check that you copied all of it, or ask us on WhatsApp and we’ll send it again."],
     error: ["Something went wrong on our side", "Please try again in a minute. If it still doesn’t open, ask us on WhatsApp and we’ll send you the PDF."],
   }[why];
+  return goneBody(env, words[0], words[1], (why === "off" || why === "notyet") && row
+    ? `Hello Sunbird, the link to my itinerary${row.client ? " (" + row.client + ")" : ""} isn’t working${why === "off" ? " any more" : " yet"}. Could you send me the latest one?`
+    : "Hello Sunbird, I have a link to an itinerary that isn’t working. Could you help?");
+}
+
+// a plain page for a link that doesn't work (any more): a heading, a few words, and a WhatsApp button
+export function goneBody(env, title, text, waText) {
+  const site = siteUrl(env);
+  const wa = waLink(whatsapp(env), waText);
   return {
-    title: words[0] + " · Sunbird Lanka Tours",
-    desc: words[1],
+    title: title + " · Sunbird Lanka Tours",
+    desc: text,
     body: `
 <header class="hero small">
   <a class="logo" href="${site}/"><img src="${site}/img/logo-white.svg" alt="Sunbird Lanka Tours" width="150" height="56"></a>
-  <div class="hello"><h1>${esc(words[0])}</h1></div>
+  <div class="hello"><h1>${esc(title)}</h1></div>
 </header>
 <main class="sheet">
-  <p class="say">${esc(words[1])}</p>
+  <p class="say">${esc(text)}</p>
   <a class="ask" href="${esc(wa)}" target="_blank" rel="noopener">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z"/></svg>
     <span><b>Ask us on WhatsApp</b><small>Our team in Sri Lanka</small></span>

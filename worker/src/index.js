@@ -33,7 +33,8 @@
                                     saved it first (409, with their version)
      DELETE /api/planner?id=N
    The live chat with travellers, and the phones that ring for it: see chat.js.
-   Client trips (itinerary PDFs sent to a client as a link, at sunbirdtours.lk/itinerary/…): see trips.js.
+   Client trips (each booked client: their details, the itinerary PDF as a link at sunbirdtours.lk/itinerary/…):
+   see trips.js. Their thank-you card after the trip (sunbirdtours.lk/thanks/…): see thanks.js.
 
    Setting it up (once): in Cloudflare, give the Worker a D1 database binding called DB, and the
    secrets SETUP_CODE and GITHUB_TOKEN (a GitHub key that may change GITHUB_REPO, see wrangler.toml).
@@ -46,6 +47,7 @@ import {
 } from "./common.js";
 import * as chat from "./chat.js";
 import * as trips from "./trips.js";
+import * as thanks from "./thanks.js";
 import { mailLater } from "./mail.js";
 export { Desk } from "./desk.js";
 
@@ -145,7 +147,7 @@ function ready(db) {
       )`),
       ...chat.tables(db),
       ...trips.tables(db),
-    ]).catch(e => { tablesReady = null; throw e; });
+    ]).then(() => trips.upgrade(db)).catch(e => { tablesReady = null; throw e; });
   }
   return tablesReady;
 }
@@ -153,9 +155,10 @@ function ready(db) {
 // ------------------------------------------------------------------ the door
 export default {
   async fetch(request, env, ctx) {
-    // a client opening their itinerary link: a page, not the API (see trips.js)
+    // a client opening their itinerary link or their thank-you page: pages, not the API (trips.js, thanks.js)
     const p = new URL(request.url).pathname;
     if (p === trips.PATH || p.startsWith(trips.PATH + "/")) return trips.visit(request, env, ctx, ready);
+    if (p === thanks.PATH || p.startsWith(thanks.PATH + "/")) return thanks.visit(request, env, ctx, ready);
     const origin = request.headers.get("Origin") || "";
     const crossSite = origin !== "" && origin !== "null";
     const known = crossSite && allowedOrigin(origin, env);
@@ -249,6 +252,20 @@ async function handle(request, env, ctx) {
     } else if (path === "/api/trips/pdf") {
       const me = await signedIn(c);
       if (m === "POST") return await trips.replacePdf(c, me);
+    } else if (path === "/api/trips/putaway") {
+      const me = await signedIn(c);
+      if (m === "POST") return await trips.putAway(c, me);
+    } else if (path === "/api/trips/thanks") { // the thank-you card (thanks.js)
+      const me = await signedIn(c);
+      if (m === "PATCH") return await thanks.save(c, me);
+    } else if (path === "/api/trips/photo") {
+      const me = await signedIn(c);
+      if (m === "GET") return await thanks.teamPhoto(c);
+      if (m === "POST") return await thanks.addPhoto(c, me);
+      if (m === "DELETE") return await thanks.removePhoto(c, me);
+    } else if (path === "/api/trips/card") {
+      await signedIn(c);
+      if (m === "POST") return await thanks.setCard(c);
     } else if (path.startsWith("/api/site/")) {
       const me = await signedIn(c);
       const what = path.slice("/api/site/".length);
