@@ -12,9 +12,8 @@ image: "/img/tours/beach-ayurvedic-wellness.jpg"
 hero_image: "/img/tours/wellness-trip-gallery-01.jpg"
 summary: "Two weeks for a proper Ayurveda treatment: a night in Kandy, then twelve days at an Ayurveda resort on the coast near Bentota."
 order: 38
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Ayurveda works best when you give it time. After a night in Kandy, you settle into one Ayurveda resort on the coast near Bentota for twelve days. An Ayurveda doctor meets you on arrival and plans your treatment, your meals and your days. You go home rested, with the doctor's advice to keep it going.

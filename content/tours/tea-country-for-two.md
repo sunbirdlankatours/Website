@@ -12,9 +12,8 @@ image: "/img/tours/couple-little-england.jpg"
 hero_image: "/img/about/about-train-window.jpg"
 summary: "Five days for two in the cool hills: Kandy and the Temple of the Tooth, the train into tea country, then two slow days in Ella."
 order: 43
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 A short escape for two that stays in the green, cool hills. Two nights in Kandy by the lake, the famous train ride up through tea estates and waterfalls, then two slow days in Ella: a sunrise walk, a train crossing the Nine Arches Bridge and an afternoon at the spa. A good fit for a few days before or after the Maldives.

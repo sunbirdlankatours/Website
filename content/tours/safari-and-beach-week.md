@@ -17,9 +17,8 @@ order: 34
 # photos from Wikimedia Commons: what | photographer | licence | photo page | licence page (shown small at the end)
 photo_credits:
   - "Elephant Transit Home | Z thomas | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Udawalawe_Elephant_Transit_Home_2017-10-27_(8).jpg | https://creativecommons.org/licenses/by-sa/4.0"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Wild animals first, then the sea. This week stays in the south, so the drives are short: herds of wild elephants in Udawalawe, two days in Yala's leopard country with the birds of Bundala, then three nights on the beach at Mirissa, with whale watching from November to April. Easy to enjoy with children.

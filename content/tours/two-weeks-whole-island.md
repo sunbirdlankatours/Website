@@ -14,9 +14,8 @@ image: "/img/tours/sigiriya01.jpg"
 hero_image: "/img/about/about-stilt-fisherman.jpg"
 summary: "Two weeks round the island: the ancient cities, Kandy, Adam's Peak, the Ella train, Yala, whales off Mirissa and Galle Fort."
 order: 37
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Two weeks is the right time for a first trip round Sri Lanka, with room to breathe. The ancient cities and the rock of Sigiriya, the sacred city of Kandy, a night climb up Adam's Peak to watch the sunrise, the train to Ella, leopards in Yala, whales off Mirissa and a last night in Galle Fort.

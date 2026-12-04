@@ -17,9 +17,8 @@ order: 39
 photo_credits:
   - "Arugam Bay | Dennis Sylvester Hurd | CC0 | https://commons.wikimedia.org/wiki/File:Beach_of_Arugam_Bay.jpg | https://creativecommons.org/publicdomain/zero/1.0/"
   - "Elephant Transit Home | Z thomas | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Udawalawe_Elephant_Transit_Home_2017-10-27_(8).jpg | https://creativecommons.org/licenses/by-sa/4.0"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 The south-east is the driest corner of Sri Lanka, which makes this our pick for October, when much of the island turns wet. Wild elephants in Udawalawe, the laid-back surf town of Arugam Bay, and leopards in Yala, with the birds of Bundala and the temple town of Kataragama.

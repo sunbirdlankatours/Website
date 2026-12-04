@@ -13,9 +13,8 @@ image: "/img/tours/romantic-mirissa.jpg"
 hero_image: "/img/tours/sustainable-trip-gallery-01.jpg"
 summary: "A week for two: Kandy, the train into the tea hills, two nights in Ella, whales off Mirissa and a last sunset in Galle Fort."
 order: 33
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 A week just for the two of you, at an easy pace. Start in Kandy, ride the train up into the tea hills, wake to misty mornings in Ella, then slow right down on the south coast: whales off Mirissa, candlelit dinners on the sand and a last sunset on the walls of Galle Fort.

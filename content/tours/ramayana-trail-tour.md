@@ -18,9 +18,8 @@ photo_credits:
   - "Seetha Amman temple | Buddhika Mawella | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Seetha_Amman_Temple_Seetha_Eliya.jpg | https://creativecommons.org/licenses/by-sa/3.0"
   - "Ravana cave | Alexey Komarov | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Ravana_Cave_2023-05-04.jpg | https://creativecommons.org/licenses/by-sa/4.0"
   - "Kelaniya temple | Jorge Láscar | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Kelaniya_Temple_(Kelaniya_Raja_Maha_Vihara)_(5440490106).jpg | https://creativecommons.org/licenses/by/2.0"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Many places in Sri Lanka are linked by tradition to the Ramayana: where Sita was held, where Hanuman searched for her, where Rama prayed after the war. This six-day trail visits the best-loved of them, up through the tea country round Nuwara Eliya, with time for the Temple of the Tooth in Kandy and the train ride to Ella.

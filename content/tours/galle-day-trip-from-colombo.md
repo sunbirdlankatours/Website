@@ -13,9 +13,8 @@ image: "/img/places/galle-lighthouse-destinations.jpg"
 hero_image: "/img/about/about-lighthouse-sunset.jpg"
 summary: "A day on the south coast: the old Dutch fort of Galle, a swim at Unawatuna and a river safari on the way back."
 order: 41
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Galle Fort is a whole old town inside its sea walls, built by the Portuguese and the Dutch and still lived in today: lanes of colonial houses, churches, mosques, a lighthouse and little cafés. A day trip from Colombo pairs it with a swim at Unawatuna beach and, on the way back, a boat on the Madu river or a turtle hatchery.

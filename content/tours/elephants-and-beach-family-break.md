@@ -17,9 +17,8 @@ order: 44
 # photos from Wikimedia Commons: what | photographer | licence | photo page | licence page (shown small at the end)
 photo_credits:
   - "Elephant Transit Home | Z thomas | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Udawalawe_Elephant_Transit_Home_2017-10-27_(8).jpg | https://creativecommons.org/licenses/by-sa/4.0"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Made for families with young children: short drives, two big wildlife moments and plenty of beach time. Meet the baby elephants of Udawalawe and see the wild herds from an open jeep, then settle in for three nights by Unawatuna's curved bay, with Galle Fort next door and turtles and a mangrove boat ride on the way home.

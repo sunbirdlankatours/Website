@@ -13,9 +13,8 @@ image: "/img/tours/pasikuda-beach.jpg"
 hero_image: "/img/tours/romantic-north-east-trip-gallery-01.jpg"
 summary: "For May to September, when the east is at its best: Sigiriya and the elephants, then Pasikudah's shallow bay and Trincomalee."
 order: 35
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 From May to September the monsoon brings rain and rough seas to the south and west, while the east coast is calm, dry and blue. This week starts with Sigiriya and the ancient city of Polonnaruwa, then heads east: the shallow, sheltered bay of Pasikudah, Trincomalee's cliff-top temple and the coral of Pigeon Island.

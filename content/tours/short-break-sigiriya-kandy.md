@@ -12,9 +12,8 @@ image: "/img/tours/sigiriya01.jpg"
 hero_image: "/img/site/sunbird-lanka-tours-hero-bg-2-3-nk.jpg"
 summary: "Five unhurried days for a first visit or a stopover: Sigiriya, wild elephants from a jeep and Kandy's Temple of the Tooth."
 order: 30
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Short on time? This five-day trip keeps the drives short and the sights big. Two nights at Sigiriya for the rock fortress, the ancient city of Polonnaruwa and a jeep among wild elephants, then two nights in Kandy, the last royal capital and home of the Temple of the Tooth. Easy to stretch if you have a day more.

@@ -16,9 +16,8 @@ order: 36
 # photos from Wikimedia Commons: what | photographer | licence | photo page | licence page (shown small at the end)
 photo_credits:
   - "Arugam Bay | Dennis Sylvester Hurd | CC0 | https://commons.wikimedia.org/wiki/File:Beach_of_Arugam_Bay.jpg | https://creativecommons.org/publicdomain/zero/1.0/"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 For friends who'd rather be doing than looking. White-water rafting in the rainforest at Kitulgala, early hikes above the clouds in Ella, three nights surfing the famous point breaks of Arugam Bay, and a last jeep in Yala on the way home. Made for the east coast's surf season, May to October.

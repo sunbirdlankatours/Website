@@ -14,9 +14,8 @@ image: "/img/tours/nine-arch-bridge02.jpg"
 hero_image: "/img/about/about-nine-arches.jpg"
 summary: "The classic first week: Sigiriya, Kandy, the train to Ella, a leopard safari in Yala and a sunset on Galle's ramparts."
 order: 32
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 One week, and you want to see the Sri Lanka from the photos? This is it: the rock fortress of Sigiriya, the Temple of the Tooth in Kandy, the famous train into the tea hills, a jeep in leopard country and a sunset on the old Dutch walls of Galle. It's a full week with one-night stays in the middle, so we keep the mornings early and the evenings easy.

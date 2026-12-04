@@ -15,9 +15,8 @@ order: 40
 # photos from Wikimedia Commons: what | photographer | licence | photo page | licence page (shown small at the end)
 photo_credits:
   - "Kandy Lake and the Temple of the Tooth | Dan arndt | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Kandy_Lake_-_Temple_of_the_Tooth.jpg | https://creativecommons.org/licenses/by-sa/4.0"
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Kandy was the last capital of the Sinhalese kings, and it's still the heart of Buddhist Sri Lanka. In one day from Colombo you see the Temple of the Tooth, where the relic of the Buddha's tooth is kept, the lake in the middle of the city, the Royal Botanical Gardens at Peradeniya and, if you stay late enough, a Kandyan dance show.

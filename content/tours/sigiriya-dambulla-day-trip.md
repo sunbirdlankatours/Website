@@ -12,9 +12,8 @@ image: "/img/tours/sigiriya-01.jpg"
 hero_image: "/img/about/about-open-sigiriya.jpg"
 summary: "A long but unforgettable day: the climb up Sigiriya Rock Fortress and the painted cave temple of Dambulla."
 order: 42
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Sigiriya is a fortress and palace built on top of a 200-metre rock in the 5th century, and it's the sight most visitors come for. This day trip climbs it, past the famous frescoes and the giant lion's paws, and visits the Dambulla cave temple, its caves painted from floor to ceiling.

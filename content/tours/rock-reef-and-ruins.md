@@ -13,9 +13,8 @@ image: "/img/tours/pidurangala.jpg"
 hero_image: "/img/site/hero-sigiriya-view-wide.jpg"
 summary: "Six active days for friends: sunrise on Pidurangala, Sigiriya and wild elephants, Polonnaruwa by bike, then snorkelling and boat days in Trincomalee."
 order: 45
-# a first draft (1 Dec 2026, from the Planner's gap list): the team rewrites it by hand before it goes live.
-# "draft: true" keeps it off the live site (build.py is_draft).
-draft: true
+# written by Claude as a first draft (1 Dec 2026); published as it was on 4 Dec 2026, at the owner's request
+draft: false
 ---
 
 Six days on the move for a group of friends, in the sunniest corner of the island for most of the year. Climb Pidurangala for sunrise over Sigiriya, take on Lion Rock itself, ride bikes through the ruins of Polonnaruwa, then head to the east coast for coral, boats and beach evenings in Trincomalee.
