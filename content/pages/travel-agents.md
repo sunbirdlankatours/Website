@@ -49,13 +49,13 @@ Sunbird Lanka Tours & Travels is a licensed inbound tour operator, registered wi
 :::
 
 ::: band
-~ Our representatives abroad
+~ Who you’ll talk to
 
-## Talk to us in your own time zone
+## Talk to us directly
 
-Based in Europe or Australia? Our people there can talk you through how we work.
+Write to Rohana, our Chairman & Managing Director, in Sri Lanka. Based in Europe or Australia? Our people there are in your time zone.
 
-{{representatives}}
+{{representatives:lead}}
 
 {{partners}}
 :::

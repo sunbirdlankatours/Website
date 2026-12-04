@@ -1,8 +1,13 @@
 # Our representatives abroad, shown on the Contact page and under Rohana's letter on About us ({{representatives}}).
 # One person per line:
-#   name | title | place | WhatsApp number (with the country code) | photo (optional)
+#   name | title | place | WhatsApp number (with the country code) | photo (optional) | email (optional)
 # Photos go in static/img/representatives/ (a square photo of the face looks best). With no photo, the card
-# shows the person's initials in a circle instead.
+# shows the person's initials in a circle instead. With an email, the card gets an email button too.
+# A line that starts with "lead:" shows only where a page writes {{representatives:lead}} (the travel agents
+# page): first, on a row of its own, with a bigger photo. The Contact page and About us (which has Rohana's
+# letter just above) show only the people abroad.
+
+lead: Rohana Hettiarachchi | Chairman & Managing Director | Wattala, Sri Lanka | +94 766 800 130 | /img/site/mr-rohana-ceo-sunbird-lanka.jpg | rohana@sunbirdtours.lk
 
 Mr. Satheeskumar | Director Operation, European market | Scotland, UK | +44 7539174346 | /img/representatives/satheeskumar.jpg
 Amila Rathugamage | Representative | Epping NSW 2121, Australia | +94 77 931 5918 |

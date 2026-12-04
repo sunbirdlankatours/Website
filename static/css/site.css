@@ -494,7 +494,8 @@ svg.brand { overflow: visible; }   /* logos that reach the edge of their box (Fa
 /* our representatives abroad (Contact page, build.py representatives): a card each, the round photo (or the
    initials until there is one) beside the name, title, place and a button straight into a WhatsApp chat */
 .band .wrap > .contact-cards + .kicker { margin-top: clamp(52px, 7vw, 80px); }
-.reps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px; margin: 0; }
+/* a card needs about 430 px for the photo, the words and the WhatsApp button side by side (narrower, they stack) */
+.reps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 24px; margin: 0; }
 .rep { display: flex; align-items: center; gap: 22px; padding: 26px; background: var(--white); border-radius: var(--radius); box-shadow: var(--shadow); }
 .rep-ph { flex: none; width: 104px; height: 104px; border-radius: 50%; object-fit: cover; }
 .rep-none { display: grid; place-items: center; background: var(--mist); color: var(--brand-blue); font: 400 2.4rem/1 var(--serif); }
@@ -508,10 +509,28 @@ svg.brand { overflow: visible; }   /* logos that reach the edge of their box (Fa
 .rep-wa svg { width: 18px; height: 18px; color: var(--brand-blue); transition: color .25s; }
 .rep-wa:hover, .rep-wa:active { background: var(--brand-blue); border-color: var(--brand-blue); color: #fff; }
 .rep-wa:hover svg, .rep-wa:active svg { color: #fff; }
-/* small phones: the photo above the words, all centred */
-@media (max-width: 420px) {
+.rep-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+/* the person at the top ({{representatives:lead}}, the travel agents page), on a row of its own above the people
+   abroad: a bigger photo, the name and title in the middle, the buttons on the right */
+.rep.lead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ph in acts"; align-items: center;
+  gap: 18px 34px; margin: 0 0 24px; padding: 32px 40px; }
+.rep.lead .rep-ph { grid-area: ph; width: 136px; height: 136px; }
+.rep.lead .rep-in { grid-area: in; }
+.rep.lead h3 { font-size: clamp(1.8rem, 2.4vw, 2.2rem); }
+.rep.lead .rep-pl { margin: 0; }
+.rep.lead .rep-acts { grid-area: acts; flex-direction: column; }
+@media (max-width: 900px) {
+  .rep.lead { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "ph in" "ph acts"; padding: 28px; }
+  .rep.lead .rep-acts { flex-direction: row; }
+}
+@media (max-width: 600px) {
+  .rep.lead { grid-template-columns: minmax(0, 1fr); grid-template-areas: "ph" "in" "acts"; justify-items: center; text-align: center; padding: 30px 20px; }
+  .rep.lead .rep-pl, .rep.lead .rep-acts { justify-content: center; }
+}
+/* phones: the photo above the words, all centred */
+@media (max-width: 480px) {
   .rep { flex-direction: column; text-align: center; padding: 28px 20px; }
-  .rep-pl { justify-content: center; }
+  .rep-pl, .rep-acts { justify-content: center; }
 }
 .map { width: 100%; height: 420px; border: 0; display: block; }
 

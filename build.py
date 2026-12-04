@@ -2707,28 +2707,44 @@ class Builder:
                  pl=esc(s.get("phone_link")), p=esc(s.get("phone")), pl2=esc(s.get("phone2_link")), p2=esc(s.get("phone2")),
                  wa=esc(s.get("whatsapp")), e=esc(s.get("email")), e2=esc(s.get("email2")), hours=esc(s.get("hours")))
 
-    def representatives(self):
+    def representatives(self, which=""):
         """Our people abroad (content/representatives.txt), one card each: the photo (or the initials in a circle
-        until there is one), the name and title, the place, and a button straight into a WhatsApp chat."""
-        cards = []
+        until there is one), the name and title, the place, and a button straight into a WhatsApp chat (and an
+        email button when the line has an address). A line that starts with "lead:" (Rohana) shows only where the
+        page writes {{representatives:lead}}: first, on a row of its own, with a bigger photo."""
+        leads, cards = [], []
         for row in self.site.representatives:
-            name, title, place, phone, photo = (row + [""] * 5)[:5]
+            name, title, place, phone, photo, email = (row + [""] * 6)[:6]
+            lead = name.lower().startswith("lead:")
+            if lead:
+                if which != "lead":
+                    continue
+                name = name[5:].strip()
             if not name:
                 continue
             # the initials, without a "Mr." / "Mrs." / "Dr." in front
             words = [w for w in re.sub(r"^(mr|mrs|ms|miss|dr)\.?\s+", "", name, flags=re.I).split() if w[:1].isalpha()]
             initials = "".join(w[0] for w in words[:2]).upper()
-            pic = ('<img class="rep-ph" src="%s" alt="%s" width="160" height="160" loading="lazy">' % (esc(photo), esc(name)) if photo
+            size = 264 if lead else 160
+            pic = ('<img class="rep-ph" src="%s" alt="%s" width="%d" height="%d" loading="lazy">' % (esc(photo), esc(name), size, size) if photo
                    else '<span class="rep-ph rep-none" aria-hidden="true">%s</span>' % esc(initials))
             digits = re.sub(r"\D", "", phone)
             chat = ('<a class="rep-wa" href="https://wa.me/%s" target="_blank" rel="noopener">%s<span>WhatsApp %s</span></a>'
                     % (digits, ICON["whatsapp"], esc(phone))) if digits else ""
-            cards.append(
-                '<div class="rep">{pic}<div class="rep-in"><h3>{name}</h3>{title}{place}{chat}</div></div>'.format(
-                    pic=pic, name=esc(name), chat=chat,
-                    title='<p class="rep-t">%s</p>' % esc(title) if title else "",
-                    place='<p class="rep-pl">%s%s</p>' % (ICON["pin"], esc(place)) if place else ""))
-        return '<div class="reps">%s</div>' % "".join(cards) if cards else ""
+            mail = ('<a class="rep-wa rep-mail" href="mailto:%s">%s<span>%s</span></a>' % (esc(email), ICON["mail"], esc(email))
+                    if "@" in email else "")
+            head = '<h3>{name}</h3>{title}{place}'.format(
+                name=esc(name),
+                title='<p class="rep-t">%s</p>' % esc(title) if title else "",
+                place='<p class="rep-pl">%s%s</p>' % (ICON["pin"], esc(place)) if place else "")
+            if lead:
+                leads.append('<div class="rep lead">%s<div class="rep-in">%s</div><div class="rep-acts">%s%s</div></div>'
+                             % (pic, head, chat, mail))
+            else:
+                cards.append('<div class="rep">%s<div class="rep-in">%s%s</div></div>'
+                             % (pic, head, '<div class="rep-acts">%s%s</div>' % (chat, mail) if mail else chat))
+        # the lead card sits on its own above the grid, so the people abroad keep their two wide columns under it
+        return "".join(leads) + ('<div class="reps">%s</div>' % "".join(cards) if cards else "")
 
     def form(self, tour=None):
         opts = ['<option value="">Not sure yet – help me plan</option>']
@@ -2990,7 +3006,7 @@ class Builder:
             "partners": lambda: self.partners(),
             "vehicles": lambda: self.vehicles(),
             "contact-cards": lambda: self.contact_cards(),
-            "representatives": lambda: self.representatives(),
+            "representatives": lambda: self.representatives(arg),
             "form": lambda: self.form(),
             "agent-form": lambda: self.agent_form(),
             "agent-letter": lambda: self.agent_letter(),
