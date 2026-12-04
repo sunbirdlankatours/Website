@@ -659,7 +659,10 @@ ARRIVE_SCRIPT = (
 # puts the logo together on it, then flies it into the header. The full version plays once per visit (tab);
 # a reload gets a short one, and devices asking for less motion get a still logo that fades. Never stays up:
 # the screen comes down after 9 seconds whatever happens.
-# hello.js is written into every page right after this (hello_script), not loaded as a file: a script loaded
+# Only on the home page (page(): layout "home"). Someone who opens the site on a tour, a place or any other page
+# (from Google, an ad or a shared link) gets that page's own big photo at once: the full logo held their first
+# picture back about 3.5 s, and Google measured every page as slow because of it (PageSpeed, 2026-12-04).
+# hello.js is written into the page right after this (hello_script), not loaded as a file: a script loaded
 # on its own could only run once the browser got round to it, which on a first visit was up to half a second
 # after the pale screen appeared (an empty screen that looked stuck). Written in, the logo is in the very
 # first picture. It does nothing on the pages where this script put no screen up.
@@ -674,6 +677,16 @@ HELLO_SCRIPT = (
     # (site.js holds the home film back until this, see "the opening screen" there)
     'try{document.dispatchEvent(new Event("sbhello:gone"))}catch(x){}};'
     'setTimeout(off,9500)}catch(x){}})();</script>')
+
+
+def font_preloads():
+    """<link rel=preload> lines for the fonts every first screen needs: the serif of the big titles (upright) and
+    the body font, in their basic Latin set (static/fonts, files named family-[italic-]id-set.woff2)."""
+    folder = os.path.join(STATIC, "fonts")
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    pick = [n for n in names if n.endswith("-latin.woff2") and "-italic-" not in n
+            and (n.startswith("instrument-serif-") or n.startswith("inter-"))]
+    return "".join('<link rel="preload" href="/fonts/%s" as="font" type="font/woff2" crossorigin>\n' % n for n in pick)
 
 
 def hello_script():
@@ -3169,10 +3182,11 @@ class Builder:
         cfg ={"key": s.get("web3forms_key", ""), "email": s.get("email", ""), "whatsapp": s.get("whatsapp", "")}
         if inquiry_api(s):
             cfg["api"] = inquiry_api(s) + "/api/inquiries"
-        # The fonts come in two links. The serif (the big titles and the words in the page-change circle) waits
-        # for its own letters ("block") instead of first showing a stand-in serif that then snaps over; on a first
-        # visit that snap showed in the circle and on the next page's opening screen. The sans fonts keep "swap",
-        # so running text never waits.
+        # The fonts are this site's own (static/fonts, their @font-face rules at the top of site.css). The serif
+        # (the big titles and the words in the page-change circle) waits for its own letters ("block") instead of
+        # first showing a stand-in serif that then snaps over; on a first visit that snap showed in the circle and
+        # on the next page's opening screen. The sans fonts keep "swap", so running text never waits. The serif
+        # and the body font are asked for at once (preload), before the stylesheet even names them.
         doc = """<!doctype html>
 <html lang="en">
 <head>
@@ -3190,11 +3204,7 @@ class Builder:
 <meta name="twitter:card" content="summary_large_image">
 {ld}<link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700;800&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=block">
-<link rel="stylesheet" href="/css/site.css?v={ver}">
+{fonts}<link rel="stylesheet" href="/css/site.css?v={ver}">
 {gtag}</head>
 <body class="layout-{layout}{over}">
 {arrive}
@@ -3225,17 +3235,23 @@ class Builder:
             # the labels for Google (schema.org), when the page has them; "</" kept out so the JSON can't end the script
             ld=('<script type="application/ld+json">%s</script>\n' % json.dumps(schema, ensure_ascii=False).replace("</", "<\\/")
                 if schema and not noindex else ""),
-            ver=self.site.ver, layout=layout, waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
+            ver=self.site.ver, layout=layout, fonts=font_preloads(), waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
             # pages that open on a full-screen photo get the see-through header (site.css "the header over a photo")
             over=" over-photo" if body.lstrip().startswith(('<section class="tour-hero', '<section class="kg"')) else "",
             wa=esc(s.get("whatsapp")), phone=esc(s.get("phone")),
-            nav=self.nav(url, layout), body=body, footer=self.footer(), arrive=ARRIVE_SCRIPT, hello=hello_script(),
+            nav=self.nav(url, layout), body=body, footer=self.footer(), arrive=ARRIVE_SCRIPT, hello=hello_script() if layout == "home" else "",
             chat=self.chat_box() if own_chat else "",
             # smooth-scrolling library for the home page motion (see site.js)
             motion=('<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.13/dist/lenis.min.js" defer></script>\n'
                     if layout == "home" else ""), cfg=json.dumps(cfg), langs=json.dumps(langs),
-            gtag=('<script async src="https://www.googletagmanager.com/gtag/js?id={g}"></script>\n'
-                  '<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments)}}gtag("js",new Date());gtag("config","{g}");</script>\n').format(g=esc(gt)) if gt else "",
+            # the Google tag (analytics, ads) is fetched once the page has loaded and the browser is idle, not while
+            # the first screen is still being drawn: its 180 KB of script ran in the middle of that (PageSpeed,
+            # 2026-12-04). gtag() works from the start (it only queues), and the tag still reads the page's address
+            # (with an ad's click id) when it arrives, so every visit is still counted.
+            gtag=('<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments)}}gtag("js",new Date());gtag("config","{g}");'
+                  '(function(){{var go=function(){{var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id={g}";document.head.appendChild(s)}};'
+                  'var later=function(){{if(window.requestIdleCallback)requestIdleCallback(go,{{timeout:2000}});else setTimeout(go,200)}};'
+                  'if(document.readyState==="complete")later();else addEventListener("load",later,{{once:true}})}})();</script>\n').format(g=esc(gt)) if gt else "",
             tawk=('<script>var Tawk_API=Tawk_API||{{}},Tawk_LoadStart=new Date();(function(){{var s=document.createElement("script");'
                   's.async=true;s.src="https://embed.tawk.to/{t}";s.charset="UTF-8";s.setAttribute("crossorigin","*");document.body.appendChild(s);}})();</script>\n').format(t=esc(tawk)) if tawk else "",
         )

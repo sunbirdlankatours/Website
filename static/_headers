@@ -4,6 +4,10 @@
 /imgv/*
   Cache-Control: public, max-age=31536000, immutable
 
+# The fonts: each file's name carries part of Google's own id for that version, so a new version gets a new name
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
 # PDF.js (for the client trips' itinerary links) sits in a folder named after its version, so it can be
 # kept a year too: a new version goes in a new folder
 /js/pdfjs-*
