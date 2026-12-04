@@ -32,7 +32,7 @@ web3forms_key: PASTE-YOUR-WEB3FORMS-KEY-HERE
 inquiry_api: https://green-sea-c14dsunbird-inquiries.sunbirdlankatours.workers.dev
 
 # Google tag (analytics) and Tawk.to live chat
-google_tag: GT-KV5H35VK
+google_tag: G-EP99JJTL50
 tawk_chat: 6826d5949ff758190ef177e5/1irbr4js0
 # Our own chat box in the corner (on), or the Tawk.to bubble above (off)
 chat_box: on

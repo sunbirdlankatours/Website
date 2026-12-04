@@ -58,9 +58,9 @@ We share your information only when it is needed for one of the reasons above.
 **The services that run our tools** see it too, each under its own privacy terms:
 
 - **Cloudflare** hosts this website and our enquiry box, and forwards our email.
-- **Google** receives your letters in our team's Gmail. Its Firebase service alerts our team's phones when you send a chat message. Its Analytics and Ads tools run only if you allow them. Google Translate works when you choose another language.
+- **Google** receives your letters in our team's Gmail. Its Firebase service alerts our team's phones when you send a chat message. Its Analytics and Ads tools run only if you allow them. Google Translate works when you choose another language, and Google Fonts supplies the lettering on our mask try-on page.
 - **GTranslate** provides the language menu.
-- **jsDelivr** delivers a small piece of code used on our home page.
+- **jsDelivr** delivers pieces of code used on our home page and our mask try-on page.
 - **WhatsApp (Meta)** carries your messages if you write to us there.
 
 We never sell your personal information, and we never give it to anyone for their own marketing.

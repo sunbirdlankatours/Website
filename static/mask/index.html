@@ -16,9 +16,10 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700;800&family=Montez&display=swap">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="mask.css">
-<!-- Same Google tag as the rest of the site (content/settings.txt → google_tag) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=GT-KV5H35VK"></script>
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","GT-KV5H35VK");</script>
+<!-- Same Google tag as the rest of the site (content/settings.txt → google_tag), with the same consent defaults
+     and the visitor's cookie choice (build.py CONSENT_JS, localStorage "sbConsent"): keep the three in step -->
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}var sbAll=function(v){return{ad_storage:v,ad_user_data:v,ad_personalization:v,analytics_storage:v}};gtag("consent","default",Object.assign(sbAll("denied"),{region:["AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE","IS","LI","NO","GB","CH"]}));gtag("consent","default",sbAll("granted"));gtag("set","ads_data_redaction",true);try{var sbC=JSON.parse(localStorage.getItem("sbConsent")||"null");if(sbC&&sbC.t>Date.now()-31536e6){var sbG=function(b){return b?"granted":"denied"};gtag("consent","update",{analytics_storage:sbG(sbC.a),ad_storage:sbG(sbC.m),ad_user_data:sbG(sbC.m),ad_personalization:sbG(sbC.m)})}}catch(e){}gtag("js",new Date());gtag("config","G-EP99JJTL50");</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-EP99JJTL50"></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"}}</script>
 <script type="module" src="mask.js"></script>
 </head>
