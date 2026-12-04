@@ -46,7 +46,7 @@ This website never asks for card or bank details.
 - **To run your tour**, for example by booking hotels, drivers, guides and entry tickets. This is needed to carry out our contract with you.
 - **To keep accounts and meet the law**, where tax, accounting or other laws require us to keep records.
 - **To say thank you after your trip** and invite you to share a review. We do this because we have a fair business interest in it, and you can tell us to stop at any time.
-- **To understand how our website is used and which of our ads work.** Where the law asks for it, we do this only with your consent (Google Analytics and Google Ads cookies). Cloudflare counts visits without cookies, which helps us keep the site working well.
+- **To understand how our website is used and which of our ads work.** Where the law asks for it, we do this only with your consent (Google Analytics and Google Ads cookies). When a visit leads to a letter, a chat or a tap on our WhatsApp, phone or email, Google is told that it happened, but never what you wrote or who you are. Cloudflare counts visits without cookies, which helps us keep the site working well.
 
 ### Who we share it with {#share}
 

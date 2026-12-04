@@ -3733,6 +3733,29 @@
       setTimeout(function () { if (fail) no(new Error("sandbox: failed on purpose")); else ok(true); }, 1400);
     });
   };
+  // ---- what Google is told when a visit leads to a message (the Google tag, build.py page): which kind it was,
+  // never what was written or who wrote it. "generate_lead": a letter, a form or a new chat that got through
+  // (method letter / form / chat, and the tour when there is one); "contact_click": a tap on our WhatsApp, phone or
+  // email (method whatsapp / phone / email, and where on the page it was). In Google Analytics both are marked as
+  // key events, and Google Ads takes them from there as its conversions. A sandbox copy only says it in the console.
+  var track = function (name, params) {
+    if (sandbox) { if (window.console) console.info("Sandbox: Google would be told", name, JSON.stringify(params)); return; }
+    if (window.gtag) window.gtag("event", name, params);
+  };
+  var lead = function (data) {
+    var p = { method: String(data.form || "form").toLowerCase() };
+    if (data.tour) p.tour_name = String(data.tour).slice(0, 100);
+    return p;
+  };
+  d.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    var h = a.getAttribute("href");
+    var how = /^https:\/\/(wa\.me|api\.whatsapp\.com)\//.test(h) ? "whatsapp" : /^tel:/i.test(h) ? "phone" : /^mailto:/i.test(h) ? "email" : "";
+    if (!how) return;
+    track("contact_click", { method: how, link_place: a.closest(".site-header") ? "header" : a.closest(".site-footer") ? "footer"
+      : a.closest(".cb") ? "chat" : a.closest(".lt") ? "letter" : "page" });
+  });
   var postJson = function (url, data) {
     return fetch(url, {
       method: "POST",
@@ -3744,7 +3767,8 @@
     });
   };
   var sendInquiry = function (data) {
-    if (sandbox) { if (window.console) console.info("Sandbox: not sent", data); return pretendSend(); }
+    var told = function (r) { track("generate_lead", lead(data)); return r; };   // only once it got through
+    if (sandbox) { if (window.console) console.info("Sandbox: not sent", data); return pretendSend().then(told); }
     var ways = [];
     if (cfg.api) ways.push(postJson(cfg.api, data));
     if (hasMailKey()) {
@@ -3757,7 +3781,7 @@
     return new Promise(function (ok, no) {
       var left = ways.length;
       ways.forEach(function (p) { p.then(function () { ok(true); }, function () { if (--left === 0) no(new Error("failed")); }); });
-    });
+    }).then(told);
   };
   d.querySelectorAll("form.plan-form").forEach(function (form) {
     var status = form.querySelector(".form-status"), button = form.querySelector("[type=submit]");
@@ -5324,7 +5348,10 @@
       var body = { text: m.t, page: location.pathname };
       if (!chat && who) { body.name = who.name; body.contact = who.contact; }   // a new chat says who it is
       call("POST", "/api/chat", body).then(function (r) {
-        if (r.key) chat = { id: r.chat, key: r.key };   // the first message: a new chat
+        if (r.key) {   // the first message: a new chat (for Google, a lead: see "what Google is told")
+          chat = { id: r.chat, key: r.key };
+          track("generate_lead", { method: "chat" });
+        }
         keep();
         sent(m, r.message.id);
         if (note && note.parentNode) note.parentNode.removeChild(note);

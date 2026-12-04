@@ -44,7 +44,7 @@ With your permission, Google Analytics tells us how many people visit, which pag
 
 ### Ads (optional) {#ads}
 
-With your permission, Google Ads tells us when a visit came from one of our ads, and whether it led to a message. That way we only pay for ads that help travellers find us.
+With your permission, Google Ads tells us when a visit came from one of our ads, and whether it led to a message. To know that, the website tells Google when you send a letter, start a chat or tap our WhatsApp, phone or email. It says only which of these happened (and the tour, if you wrote about one), never what you wrote or who you are. That way we only pay for ads that help travellers find us.
 
 <div class="legal-table"><table>
 <thead><tr><th>Name</th><th>Set by</th><th>What it does</th><th>Kept for</th></tr></thead>
