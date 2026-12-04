@@ -1,11 +1,12 @@
 ---
 title: "Booking Terms & Conditions"
 url: /booking-terms-conditions/
-tagline: "Your trusted travel partner – Sunbird Tours"
+layout: legal
+tab: "Booking terms"
+tagline: "Deposits, payments, changes and refunds"
 description: "Booking terms and conditions for tours with Sunbird Lanka Tours & Travels: deposits, payments, inclusions, cancellations and refunds."
 ---
 
-::: band narrow
 Welcome to Sunbird Lanka Tours, a proud Sri Lankan travel company dedicated to crafting unforgettable journeys across the island. These Booking Terms & Conditions outline the responsibilities of both Sunbird Tours and our valued guests. By confirming a booking, you agree to the following terms, ensuring a smooth and enjoyable travel experience.
 
 ### 1. Confirmation of booking
@@ -127,4 +128,3 @@ Sunbird Lanka Tours assumes liability only in cases of proven negligence for ser
 While we strive for accuracy, travel content may rely on sources such as SLTDA, Wikipedia, Lonely Planet, TripAdvisor, and hotel websites. Temporary changes (e.g., renovations, weather) may impact experiences, and we are not liable for third-party inaccuracies.
 
 For questions, contact our team at [letstravel@sunbirdtours.lk](mailto:letstravel@sunbirdtours.lk). We’re here to make your journey safe, seamless, and unforgettable.
-:::

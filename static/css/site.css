@@ -3961,3 +3961,165 @@ html.kg-lock { overflow: hidden; }
   .kgb { grid-template-columns: auto minmax(0, 1fr); }
   .kgb-go { grid-column: 1 / -1; justify-self: start; }
 }
+
+/* ---------- the policy pages: privacy, cookies, booking terms (build.py legal_page, layout: legal).
+   A light top with pills between the three pages, faint sun rings in its corner; under it "On this page" on the
+   left (stays in view; site.js marks the section being read) and the text on the right, each section numbered.
+   Phones: one column, the list folded shut above the text, the "Questions?" card after it. */
+.legal-hero { position: relative; overflow: hidden; padding: clamp(48px, 7vw, 104px) 0 clamp(36px, 5vw, 60px);
+  background: linear-gradient(180deg, var(--mist) 0%, #f6fbfd 62%, #fff 100%); }
+.legal-hero::before { content: ""; position: absolute; right: -140px; top: -170px; width: 560px; height: 560px; border-radius: 50%; pointer-events: none;
+  background: repeating-radial-gradient(circle, rgba(29, 117, 187, .09) 0 1px, transparent 1.5px 30px);
+  -webkit-mask: radial-gradient(circle, #000 30%, transparent 70%); mask: radial-gradient(circle, #000 30%, transparent 70%); }
+.legal-hero::after { content: ""; position: absolute; right: 124px; top: 94px; width: 32px; height: 32px; border-radius: 50%; pointer-events: none;
+  background: var(--brand-yellow); box-shadow: 0 0 0 9px rgba(251, 220, 3, .16), 0 0 46px 14px rgba(251, 220, 3, .22); }
+.legal-hero .wrap { position: relative; z-index: 1; max-width: 1180px; }
+.legal-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 5px; margin: 0 0 clamp(28px, 4vw, 48px); background: rgba(255, 255, 255, .85);
+  border: 1px solid rgba(17, 61, 72, .1); border-radius: 999px; box-shadow: 0 6px 18px rgba(17, 61, 72, .06); }
+.legal-tabs a { padding: 9px 20px; border-radius: 999px; font: 600 .9rem/1.2 var(--title); color: var(--ink); transition: background .25s, color .25s; }
+.legal-tabs a:hover { background: var(--mist); color: var(--ink); }
+.legal-tabs a[aria-current] { background: var(--ink); color: #fff; }
+.legal-hero h1 { margin: 0 0 .35em; max-width: 16ch; }
+.legal-date { display: inline-flex; align-items: center; gap: 9px; margin: 0; font-size: .92rem; color: var(--muted); }
+.legal-date svg { color: var(--blue); width: 1.15em; height: 1.15em; }
+.band.legal { padding-top: clamp(36px, 5vw, 64px); }
+.legal-grid { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 46rem); justify-content: space-between; gap: clamp(40px, 6vw, 110px);
+  max-width: 1180px; align-items: start; }
+.legal-side { position: sticky; top: calc(var(--hh) + 28px); display: grid; gap: 24px; max-height: calc(100vh - var(--hh) - 48px); overflow-y: auto;
+  scrollbar-width: thin; padding-bottom: 4px; }
+.legal-toc summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 14px; list-style: none; pointer-events: none;
+  font: 600 .74rem/1.4 var(--body); letter-spacing: .22em; text-transform: uppercase; color: var(--blue); }
+.legal-toc summary::-webkit-details-marker { display: none; }
+.legal-toc summary i { display: none; font-style: normal; font-weight: 500; letter-spacing: .02em; text-transform: none; color: var(--muted); }
+.legal-toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+.legal-toc li { margin: 0; }
+.legal-toc a { display: flex; gap: 12px; margin-left: -1px; padding: 7px 0 7px 18px; border-left: 2px solid transparent; color: var(--text);
+  font-size: .92rem; line-height: 1.4; transition: color .2s, border-color .2s; }
+.legal-toc a .legal-n { flex: none; min-width: 1.5em; font: 600 .72rem/1.95 var(--body); letter-spacing: .04em; color: #9fb2bd; transition: color .2s; }
+.legal-toc a:hover { color: var(--ink); }
+.legal-toc a.on { color: var(--ink); font-weight: 600; border-left-color: var(--blue); }
+.legal-toc a.on .legal-n { color: var(--blue); }
+.legal-ask { padding: 24px 22px 20px; border-radius: var(--radius); background: var(--ink); color: #cfe2e9; }
+.legal-ask p { margin: 0 0 1em; font-size: .9rem; line-height: 1.55; }
+.legal-ask .legal-ask-k { margin: 0 0 .25em; font: 400 1.75rem/1.1 var(--serif); color: #fff; }
+.legal-ask .legal-ask-go { display: grid; gap: 8px; margin: 0; }
+.legal-ask-go a { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: rgba(255, 255, 255, .08); color: #fff;
+  font-size: .88rem; font-weight: 500; overflow-wrap: anywhere; transition: background .25s; }
+.legal-ask-go a:hover { background: rgba(255, 255, 255, .17); color: #fff; }
+.legal-ask-go svg { color: var(--brand-yellow); }
+.legal-ask-go span { display: grid; min-width: 0; }
+.legal-ask-go small { font-size: .74rem; font-weight: 400; color: #a9c6d1; overflow-wrap: anywhere; }
+.legal-body { min-width: 0; font-size: 1.02rem; }
+.legal-body > p:first-child { font-size: clamp(1.1rem, 1.5vw, 1.22rem); line-height: 1.6; color: var(--ink); }
+.legal-body a:not(.btn) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.legal-body ul li::marker { color: var(--blue); }
+.legal-h { display: flex; align-items: baseline; gap: 16px; margin: 2.2em 0 .65em; padding-top: 1.3em; border-top: 1px solid var(--line);
+  font-size: clamp(1.75rem, 2.6vw, 2.3rem); }
+.legal-h .legal-n { flex: none; font: 600 .8rem/1 var(--body); letter-spacing: .08em; color: var(--blue); transform: translateY(-.4em); }
+.legal-body > .legal-h:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.legal-short { margin: 2em 0 2.4em; padding: 28px 30px 26px; border-radius: 20px; background: linear-gradient(135deg, #e9f6fb, #f6fbfd);
+  border: 1px solid rgba(29, 117, 187, .14); }
+.legal-short .kicker { margin: 0 0 1.1em; }
+.legal-short ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.legal-short li { position: relative; margin: 0; padding-left: 38px; color: var(--ink); font-weight: 500; line-height: 1.55; }
+.legal-short li::before { content: ""; position: absolute; left: 0; top: .05em; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4L18 8'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.legal-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 1.4em 0 0; }
+.legal-who > div { padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: #f7fafb; }
+.legal-who dt { margin: 0 0 6px; font: 600 .7rem/1.4 var(--body); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+.legal-who dd { margin: 0; color: var(--ink); font-size: .95rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.legal-table { margin: 1.4em 0 1.8em; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.legal-table table { width: 100%; border-collapse: collapse; font-size: .92rem; line-height: 1.55; }
+.legal-table th { padding: 12px 16px; background: #f5f9fb; text-align: left; font: 600 .7rem/1.4 var(--body); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.legal-table td { padding: 14px 16px; border-top: 1px solid var(--line); vertical-align: top; }
+.legal-table th:last-child, .legal-table td:last-child { width: 8.5em; }
+.legal-table td:last-child { color: var(--ink); font-weight: 500; }
+.legal-table td:first-child { width: 9.5em; }
+.legal-table code { padding: 2px 7px; border-radius: 6px; background: var(--mist); color: var(--ink); font: 500 .84rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.legal-act { margin: 1.3em 0 1.7em; }
+@media (max-width: 999px) {
+  .legal-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .legal-side { display: contents; }
+  .legal-toc { order: 1; padding: 0 20px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: var(--shadow); }
+  .legal-toc summary { margin: 0; padding: 17px 0; pointer-events: auto; cursor: pointer; }
+  .legal-toc summary i { display: inline-flex; align-items: center; gap: 8px; }
+  .legal-toc summary i::after { content: ""; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); transition: transform .3s; }
+  .legal-toc[open] summary i::after { transform: translateY(2px) rotate(-135deg); }
+  .legal-toc[open] summary { border-bottom: 1px solid var(--line); }
+  .legal-toc ol { padding: 8px 0 12px; border-left: 0; }
+  .legal-toc a { padding-left: 0; border-left: 0; }
+  .legal-body { order: 2; }
+  .legal-ask { order: 3; }
+}
+@media (max-width: 640px) {
+  .legal-hero::before { right: -230px; top: -230px; }
+  .legal-hero::after { right: 34px; top: 34px; width: 24px; height: 24px; }
+  .legal-tabs a { padding: 8px 14px; font-size: .85rem; }
+  .legal-short { padding: 22px 20px; }
+  .legal-h { gap: 12px; }
+  .legal-table thead { display: none; }
+  .legal-table tr { display: block; padding: 14px 16px; border-top: 1px solid var(--line); }
+  .legal-table tbody tr:first-child { border-top: 0; }
+  .legal-table td, .legal-table td:first-child, .legal-table td:last-child { display: block; width: auto; padding: 2px 0; border: 0; }
+  .legal-table td:first-child { margin-bottom: 6px; }
+  .legal-table td:nth-child(2)::before, .legal-table td:nth-child(4)::before { content: attr(data-l) ": "; color: var(--muted); font-weight: 500; }
+}
+
+/* the small print under the footer's columns: the policy pages and "Cookie settings" (a button: site.js "cookies") */
+.ft-small { display: grid; gap: 6px; }
+.ft-legal { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: .82rem; }
+.ft-legal a, .ft-legal button { padding: 2px 0; border: 0; background: none; color: #1f3a4a; font: inherit; cursor: pointer; transition: color .25s; }
+.ft-legal a:hover, .ft-legal button:hover { color: var(--brand-blue); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- the cookie box (site.js "cookies"): a white card in the bottom left corner (the chat sits on the
+   right), a sheet along the bottom on phones. It rises in once the visitor first scrolls or taps. "Accept all" and
+   "Only needed" are the same size and weight; "Choose" opens two switches. */
+.cc { position: fixed; left: 24px; bottom: 24px; z-index: 80; width: min(408px, calc(100vw - 48px)); padding: 22px 22px 20px; border-radius: 22px;
+  background: #fff; color: var(--text); border: 1px solid rgba(17, 61, 72, .08); box-shadow: 0 24px 60px rgba(17, 61, 72, .2), 0 4px 14px rgba(17, 61, 72, .08);
+  opacity: 0; transform: translateY(26px) scale(.98); transform-origin: 0 100%; transition: opacity .35s ease, transform .55s var(--glide); }
+.cc.in { opacity: 1; transform: none; }
+.cc[hidden] { display: none; }
+html.lt-lock .cc, body.nav-open .cc, html.ma-open .cc { display: none; }
+@media print { .cc { display: none; } }
+.cc-head { display: flex; align-items: center; gap: 14px; margin: 0 0 12px; }
+.cc-ic { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--mist); color: var(--blue); }
+.cc-ic svg { width: 24px; height: 24px; stroke-width: 1.7; }
+.cc-ic svg path + path { stroke-width: 2.6; }
+.cc-k { margin: 0 0 2px; font: 600 .7rem/1.3 var(--body); letter-spacing: .22em; text-transform: uppercase; color: var(--blue); }
+.cc-h { margin: 0; font: 400 1.55rem/1.1 var(--serif); color: var(--ink); outline: none; }
+.cc-x { display: grid; place-items: center; width: 38px; height: 38px; margin: -6px -6px 0 auto; align-self: flex-start; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); cursor: pointer; transition: background .2s, color .2s; }
+.cc-x[hidden] { display: none; }
+.cc-x:hover { background: var(--mist); color: var(--ink); }
+.cc-t { margin: 0 0 16px; font-size: .9rem; line-height: 1.6; }
+.cc-t a { white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.cc-more { display: grid; gap: 2px; margin: 0 0 16px; padding: 4px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cc-more[hidden] { display: none; }
+.cc-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; cursor: pointer; }
+div.cc-row { cursor: default; }
+.cc-what { display: grid; gap: 1px; }
+.cc-what b { color: var(--ink); font: 600 .92rem/1.35 var(--title); }
+.cc-what small { font-size: .8rem; line-height: 1.45; color: var(--muted); }
+.cc-always { flex: none; font-size: .76rem; font-weight: 600; color: var(--blue); }
+.cc-row input { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 46px; height: 28px; margin: 0; border-radius: 99px;
+  background: #cfd9de; cursor: pointer; transition: background .25s; }
+.cc-row input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .3s var(--glide); }
+.cc-row input:checked { background: var(--blue); }
+.cc-row input:checked::after { transform: translateX(18px); }
+.cc-row input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.cc-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cc-b { flex: 1 1 0; min-width: 120px; min-height: 46px; padding: .5em 1.1em; border-radius: 99px; border: 1.5px solid var(--ink); background: #fff; color: var(--ink);
+  font: 600 .9rem/1.2 var(--title); cursor: pointer; transition: background .25s, color .25s, border-color .25s; }
+.cc-b[hidden], .cc-pick[hidden] { display: none; }
+.cc-b:hover { background: var(--ink); color: #fff; }
+.cc-yes { background: var(--blue); border-color: var(--blue); color: #fff; }
+.cc-yes:hover { background: var(--blue-dark); border-color: var(--blue-dark); }
+.cc-pick { flex-basis: 100%; padding: 6px 0 0; border: 0; background: none; color: var(--muted); font: 500 .85rem/1.3 var(--body); text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer; }
+.cc-pick:hover { color: var(--ink); }
+@media (max-width: 560px) {
+  .cc { left: 10px; right: 10px; bottom: 10px; width: auto; padding: 20px 18px 16px; border-radius: 20px; }
+  .cc-h { font-size: 1.4rem; }
+}
+@media (prefers-reduced-motion: reduce) { .cc { transform: none; transition: opacity .2s; } }

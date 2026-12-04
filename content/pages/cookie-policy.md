@@ -1,43 +1,74 @@
 ---
 title: "Cookie Policy"
 url: /cookie-policy/
-description: "How the Sunbird Lanka Tours website uses cookies and how you can manage them."
+layout: legal
+tab: "Cookies"
+tagline: "What our website keeps on your device"
+updated: "4 December 2026"
+description: "Which cookies and browser storage the Sunbird Lanka Tours website uses, what each one is for, how long it stays, and how to change your choice."
 ---
 
-::: band narrow
-At Sunbird Tours, we use cookies to enhance your online experience, understand how our site is used, and deliver content tailored to your interests. This Cookie Policy explains what cookies are, how we use them, and how you can manage your preferences.
+Cookies are small files that a website saves in your browser. This page lists every cookie and similar piece of browser storage that sunbirdtours.lk uses, what each one does and how long it stays. It also explains how to change your mind.
 
-### What are cookies?
+<div class="legal-short">
+~ The short version
+- The website works fully without any of Google's cookies.
+- Google's statistics and ad cookies are optional. You can turn them on or off at any time.
+- Nothing kept on your device is used to sell your information.
+</div>
 
-Cookies are small text files placed on your device (computer, smartphone, tablet, etc.) when you visit a website. They store bits of information to remember your preferences, improve functionality, and help us understand how users interact with our site. Each time you return, your browser sends these cookies back to our server—helping us provide you with a smoother, more personalized experience.
+### Cookies we need {#needed}
 
-### How we use cookies
+These keep the website working, so they are always on. Most are not even cookies: they sit in your browser's own storage and never leave your device unless you send us a message.
 
-We use cookies to:
+<div class="legal-table"><table>
+<thead><tr><th>Name</th><th>Set by</th><th>What it does</th><th>Kept for</th></tr></thead>
+<tbody>
+<tr><td data-l="Name"><code>sbConsent</code></td><td data-l="Set by">This website</td><td data-l="What it does">Remembers your cookie choice, so we don't ask on every page.</td><td data-l="Kept for">12 months</td></tr>
+<tr><td data-l="Name"><code>sbChatId</code>, <code>sbChatWho</code></td><td data-l="Set by">This website</td><td data-l="What it does">Keeps your chat with us and your name, so our answer still reaches you if you leave and come back.</td><td data-l="Kept for">7 days</td></tr>
+<tr><td data-l="Name"><code>sb…</code> (several)</td><td data-l="Set by">This website</td><td data-l="What it does">Remembers your place while you browse: the trip letter you are writing, your tour finder answers and the month you chose.</td><td data-l="Kept for">Until you close the tab</td></tr>
+<tr><td data-l="Name"><code>googtrans</code></td><td data-l="Set by">GTranslate</td><td data-l="What it does">Remembers the language you chose. It is only set when you choose one.</td><td data-l="Kept for">Until you close the browser</td></tr>
+<tr><td data-l="Name"><code>__cf_bm</code></td><td data-l="Set by">Cloudflare</td><td data-l="What it does">May be set by our host to tell people from automated bots and keep the site safe.</td><td data-l="Kept for">30 minutes</td></tr>
+</tbody></table></div>
 
-- Remember your browsing preferences
-- Enhance site speed and performance
-- Track website usage for analytics and improvements
-- Enable social media sharing and embedded content
-- Understand how users interact with our content and services
+### Statistics (optional) {#statistics}
 
-### Third-party cookies
+With your permission, Google Analytics tells us how many people visit, which pages they read and how they found us. We use it to make the website better.
 
-Some features on our site may use third-party services such as Google Analytics, our live chat (Tawk.to), the language translator, and embedded maps or videos. These providers may place cookies on your device through our website.
+<div class="legal-table"><table>
+<thead><tr><th>Name</th><th>Set by</th><th>What it does</th><th>Kept for</th></tr></thead>
+<tbody>
+<tr><td data-l="Name"><code>_ga</code></td><td data-l="Set by">Google Analytics</td><td data-l="What it does">Tells one visitor from another, so each person is counted once.</td><td data-l="Kept for">2 years</td></tr>
+<tr><td data-l="Name"><code>_ga_…</code></td><td data-l="Set by">Google Analytics</td><td data-l="What it does">Keeps track of the current visit.</td><td data-l="Kept for">2 years</td></tr>
+</tbody></table></div>
 
-We do not control the settings or behavior of these external cookies. We encourage you to check the respective privacy policies of these third-party providers for more information.
+### Ads (optional) {#ads}
 
-### Managing your cookie preferences
+With your permission, Google Ads tells us when a visit came from one of our ads, and whether it led to a message. That way we only pay for ads that help travellers find us.
 
-You have full control over cookies. Most web browsers allow you to:
+<div class="legal-table"><table>
+<thead><tr><th>Name</th><th>Set by</th><th>What it does</th><th>Kept for</th></tr></thead>
+<tbody>
+<tr><td data-l="Name"><code>_gcl_au</code></td><td data-l="Set by">Google Ads</td><td data-l="What it does">Notes that a visit came from one of our ads.</td><td data-l="Kept for">90 days</td></tr>
+<tr><td data-l="Name"><code>_gcl_aw</code>, <code>_gcl_gs</code></td><td data-l="Set by">Google Ads</td><td data-l="What it does">Keeps the details of the ad you clicked, so we can see whether it led to a message.</td><td data-l="Kept for">90 days</td></tr>
+</tbody></table></div>
 
-- Accept or reject cookies automatically
-- Remove previously stored cookies
-- Receive alerts when cookies are being used
+### Counting visits without cookies {#counting}
 
-To adjust your settings, visit your browser’s “Help” section or see [www.allaboutcookies.org](https://www.allaboutcookies.org). Please note that disabling cookies may impact your ability to fully experience all features of our website.
+Our host, Cloudflare, also counts page visits for us. It uses no cookies and does not follow you from site to site.
 
-### Questions?
+### Your choice {#choice}
 
-We’re here to help. If you have any questions or concerns about our Cookie Policy, contact us at [letstravel@sunbirdtours.lk](mailto:letstravel@sunbirdtours.lk).
-:::
+The first time you use the website, a small box asks what you allow. If you are in the European Union, the United Kingdom or Switzerland, Google's cookies stay off until you say yes. Elsewhere they are on unless you turn them off.
+
+When they are off, Google's tag sets no cookies. It may still tell Google, without any cookie, that a page was viewed. Google uses that to estimate total visits.
+
+You can change your mind at any time:
+
+<p class="legal-act"><button class="btn" type="button" data-cookies>Change my cookie choices</button></p>
+
+You can also block or delete cookies in your browser's settings (see [allaboutcookies.org](https://www.allaboutcookies.org)), turn off Google Analytics on every website with [Google's opt-out add-on](https://tools.google.com/dlpage/gaoptout), and control the ads Google shows you in [My Ad Center](https://myadcenter.google.com).
+
+### Questions? {#questions}
+
+Our [Privacy Policy](/privacy-policy/) explains what we do with the information you send us. For anything else, write to [letstravel@sunbirdtours.lk](mailto:letstravel@sunbirdtours.lk).

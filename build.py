@@ -679,6 +679,22 @@ HELLO_SCRIPT = (
     'setTimeout(off,9500)}catch(x){}})();</script>')
 
 
+# Where the law wants a yes before cookies (Google's own list for Consent Mode: the EU and EEA, the UK, Switzerland)
+CONSENT_REGIONS = ("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE "
+                   "IS LI NO GB CH").split()
+# Google's consent defaults and the visitor's stored choice, run before the Google tag's first command (page()).
+# The choice in localStorage "sbConsent" is {a: statistics 0/1, m: ads 0/1, t: when}, written by site.js "cookies".
+CONSENT_JS = (
+    'var sbAll=function(v){{return{{ad_storage:v,ad_user_data:v,ad_personalization:v,analytics_storage:v}}}};'
+    'gtag("consent","default",Object.assign(sbAll("denied"),{{region:{regions}}}));'
+    'gtag("consent","default",sbAll("granted"));'
+    'gtag("set","ads_data_redaction",true);'
+    'try{{var sbC=JSON.parse(localStorage.getItem("sbConsent")||"null");if(sbC&&sbC.t>Date.now()-31536e6){{'
+    'var sbG=function(b){{return b?"granted":"denied"}};'
+    'gtag("consent","update",{{analytics_storage:sbG(sbC.a),ad_storage:sbG(sbC.m),ad_user_data:sbG(sbC.m),ad_personalization:sbG(sbC.m)}})}}}}catch(e){{}}'
+).format(regions=json.dumps(CONSENT_REGIONS, separators=(",", ":")))
+
+
 def font_preloads():
     """<link rel=preload> lines for the fonts every first screen needs: the serif of the big titles (upright) and
     the body font, in their basic Latin set (static/fonts, files named family-[italic-]id-set.woff2)."""
@@ -3010,8 +3026,12 @@ class Builder:
         tours = "".join([li(c["url"], c.get("name", "")) for c in self.site.cats]
                         + [li("/tours/#wildlife", "Day tours"), li("/tours/", "All %d tours" % len(self.site.tours))])
         sunbird = "".join([li("/about-us/", "Our story"), li("/destinations/", "Destinations"), li("/blog/", "Travel stories"),
-                           li("/contact-us/", "Contact us"), li("/booking-terms-conditions/", "Booking terms"),
-                           li("/cookie-policy/", "Cookie policy")])
+                           li("/contact-us/", "Contact us")])
+        # the small print, under the columns: the policy pages, and (with the Google tag) a button that opens the
+        # cookie choice again (site.js "cookies")
+        legal = " ".join(['<a href="%s">%s</a>' % (u, t) for u, t in (("/privacy-policy/", "Privacy policy"), ("/cookie-policy/", "Cookie policy"),
+                                                                      ("/booking-terms-conditions/", "Booking terms"))]
+                         + (['<button type="button" data-cookies>Cookie settings</button>'] if s.get("google_tag") else []))
         social = "".join('<a href="%s" target="_blank" rel="noopener" aria-label="%s">%s</a>' % (esc(s[k]), k.title(), ICON[k])
                          for k in ("facebook", "instagram", "tripadvisor") if s.get(k))
         more = " · ".join('<a href="%s">%s</a>' % (esc(h), esc(t)) for h, t in
@@ -3033,9 +3053,10 @@ class Builder:
             '<div><p class="ft-h">Tours</p><ul>{tours}</ul></div>'
             '<div><p class="ft-h">Sunbird</p><ul>{sunbird}</ul></div></nav>'
             '<div class="ft-end"><p class="ft-social">{social}</p>'
-            '<p class="ft-copy">© {year} {company}. All rights reserved.</p></div>'
+            '<div class="ft-small"><p class="ft-legal">{legal}</p>'
+            '<p class="ft-copy">© {year} {company}. All rights reserved.</p></div></div>'
             '</div></div></div></footer>'
-        ).format(name=esc(s.get("site_name")), plan=plan, tours=tours, sunbird=sunbird, social=social,
+        ).format(name=esc(s.get("site_name")), plan=plan, tours=tours, sunbird=sunbird, social=social, legal=legal,
                  wa=('<p class="ft-wa"><a class="btn gold" href="https://wa.me/%s" target="_blank" rel="noopener">Message us on WhatsApp</a></p>'
                      % esc(s.get("whatsapp"))) if s.get("whatsapp") else "",
                  phone=ICON["phone"], mail=ICON["mail"], pin=ICON["pin"], hours=esc(s.get("hours")),
@@ -3115,6 +3136,59 @@ class Builder:
                 ' <span>›</span> <a href="%s">%s</a>' % (u, esc(t)) if u else ' <span>›</span> <span>%s</span>' % esc(t) for t, u in crumbs)
         return '<section class="page-hero%s"%s><div class="wrap">%s<h1>%s</h1>%s%s</div></section>' % (
             "" if image else " plain", style, '<p class="kicker">%s</p>' % esc(tagline) if tagline else "", esc(title), facts or "", trail)
+
+    LEGAL_ORDER = ("/privacy-policy/", "/cookie-policy/", "/booking-terms-conditions/")
+
+    def legal_page(self, p, html_):
+        """The policy pages (layout: legal): privacy, cookies, booking terms. A light top with pills to move
+        between them (front matter "tab" names each pill), the tagline, the title and "Last updated" (front
+        matter "updated", when set). Under it, two columns: on the left "On this page", the sections in order,
+        which stays in view while you read (site.js marks the one you're on), with a small "Questions?" card
+        under it; on the right the text. Each "### heading" becomes a numbered section heading (a number already
+        written in front, "1. Deposits", is taken off and drawn the same way as the others). On phones the list
+        is folded shut at the top and the card comes after the text."""
+        s = self.s
+        toc = []
+
+        def head(m):
+            attrs, text = m.group(1), re.sub(r"^\d+\.\s*", "", m.group(2).strip())
+            hid = re.search(r'id="([^"]+)"', attrs)
+            hid = hid.group(1) if hid else (re.sub(r"[^a-z0-9]+", "-", html.unescape(re.sub(r"<[^>]+>", "", text)).lower()).strip("-") or "part-%d" % (len(toc) + 1))
+            toc.append((hid, text))
+            return '<h2 id="%s" class="legal-h"><span class="legal-n" aria-hidden="true">%02d</span><span>%s</span></h2>' % (hid, len(toc), text)
+        body = re.sub(r"<h3([^>]*)>(.*?)</h3>", head, html_)
+        # the pills: these three first, in this order, then any other legal page
+        legal = sorted([q for q in self.site.pages if q.get("layout") == "legal"],
+                       key=lambda q: (self.LEGAL_ORDER.index(q["url"]) if q["url"] in self.LEGAL_ORDER else 9, q["title"]))
+        tabs = "".join('<a href="%s"%s>%s</a>' % (esc(q["url"]), ' aria-current="page"' if q["url"] == p["url"] else "", esc(q.get("tab") or q["title"]))
+                       for q in legal)
+        items = "".join('<li><a href="#%s"><span class="legal-n">%02d</span><span>%s</span></a></li>' % (h, i + 1, re.sub(r"<[^>]+>", "", t))
+                        for i, (h, t) in enumerate(toc))
+        wa = s.get("whatsapp")
+        return (
+            '<section class="legal-hero"><div class="wrap">'
+            '{tabs}{tag}<h1>{title}</h1>{date}'
+            '</div></section>'
+            '<section class="band legal"><div class="wrap legal-grid">'
+            '<aside class="legal-side">'
+            '{toc}'
+            '<div class="legal-ask"><p class="legal-ask-k">Questions?</p>'
+            '<p>Our team in Sri Lanka is happy to explain anything on this page.</p>'
+            '<p class="legal-ask-go"><a href="mailto:{e}">{mail}<span>Email us<small>{e}</small></span></a>{wa}</p></div>'
+            '</aside>'
+            '<div class="legal-body">{body}</div>'
+            '</div></section>'
+        ).format(
+            tabs=('<nav class="legal-tabs" aria-label="Our policies">%s</nav>' % tabs) if len(legal) > 1 else "",
+            tag=('<p class="kicker">%s</p>' % esc(p["tagline"])) if p.get("tagline") else "", title=esc(p["title"]),
+            date=('<p class="legal-date">%s<span>Last updated <time>%s</time></span></p>' % (ICON["clock"], esc(p["updated"]))) if p.get("updated") else "",
+            # open to begin with, so it shows without site.js; on phones this line folds it shut before it is drawn
+            toc=('<details class="legal-toc" open><summary><span>On this page</span><i>%d sections</i></summary><ol>%s</ol></details>'
+                 '<script>if(matchMedia("(max-width: 999px)").matches)document.currentScript.previousElementSibling.open=false</script>'
+                 % (len(toc), items)) if toc else "",
+            e=esc(s.get("email")), mail=ICON["mail"],
+            wa=('<a href="https://wa.me/%s" target="_blank" rel="noopener">%s<span>WhatsApp us</span></a>' % (esc(wa), ICON["whatsapp"])) if wa else "",
+            body=body)
 
     def screen_hero(self, title, tagline=None, image=None, back=None, facts=None, focus=None, down=("#page-start", "Explore")):
         """The first screen of a page, like a tour page's: its photo across the whole screen under the see-through
@@ -3196,6 +3270,8 @@ class Builder:
         cfg ={"key": s.get("web3forms_key", ""), "email": s.get("email", ""), "whatsapp": s.get("whatsapp", "")}
         if inquiry_api(s):
             cfg["api"] = inquiry_api(s) + "/api/inquiries"
+        if gt:
+            cfg["consent"] = 1   # the Google tag is on: site.js asks the visitor's cookie choice ("cookies")
         # The fonts are this site's own (static/fonts, their @font-face rules at the top of site.css). The serif
         # (the big titles and the words in the page-change circle) waits for its own letters ("block") instead of
         # first showing a stand-in serif that then snaps over; on a first visit that snap showed in the circle and
@@ -3262,7 +3338,12 @@ class Builder:
             # the first screen is still being drawn: its 180 KB of script ran in the middle of that (PageSpeed,
             # 2026-12-04). gtag() works from the start (it only queues), and the tag still reads the page's address
             # (with an ad's click id) when it arrives, so every visit is still counted.
-            gtag=('<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments)}}gtag("js",new Date());gtag("config","{g}");'
+            # Before anything else, Google is told what the visitor allows (Consent Mode v2): in the EU, EEA, UK and
+            # Switzerland nothing until they say yes; elsewhere everything until they say no; and over both, the
+            # visitor's own choice from the cookie box (site.js "cookies", localStorage "sbConsent", asked again
+            # after a year). Ads data is trimmed whenever ad cookies are off.
+            gtag=('<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments)}}' + CONSENT_JS.replace("{", "{{").replace("}", "}}") +
+                  'gtag("js",new Date());gtag("config","{g}");'
                   '(function(){{var go=function(){{var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id={g}";document.head.appendChild(s)}};'
                   'var later=function(){{if(window.requestIdleCallback)requestIdleCallback(go,{{timeout:2000}});else setTimeout(go,200)}};'
                   'if(document.readyState==="complete")later();else addEventListener("load",later,{{once:true}})}})();</script>\n').format(g=esc(gt)) if gt else "",
@@ -3288,11 +3369,13 @@ class Builder:
         for p in self.site.pages + self.site.draft_pages:
             self.current = p
             body, sections = markdown(p["body"], self.shortcode)
-            if p.get("layout") != "wall":   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
+            if p.get("layout") not in ("wall", "legal"):   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
                 body = wrap_band(body, sections)
-            if p.get("layout") == "about":
+            if p.get("layout") == "legal":   # the policy pages draw their own top and columns
+                body = self.legal_page(p, body)
+            elif p.get("layout") == "about":
                 body = self.about_open(p) + self.about_chapters(body)
-            elif p.get("layout") not in ("home", "plain", "wall"):
+            elif p.get("layout") not in ("home", "plain", "wall", "legal"):
                 photo = p.get("hero_image") or p.get("image")
                 # a full-screen photo first, except on pages without a photo (the legal pages). On /tours/ the first
                 # visit opens on the finder's own full-screen sentence instead, which hides this photo (site.css

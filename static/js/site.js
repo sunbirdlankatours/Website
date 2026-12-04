@@ -5698,4 +5698,144 @@
     if (live && chat) sync().then(function () { unsent(); connect(); poll(); awaySoon(); });
     else if (live) unsent();
   })();
+
+  // ---- cookies: the visitor's choice about Google's cookies (window.SB.consent: build.py page, when the Google tag
+  // is on). The page's head has already told Google the defaults (off in the EU, EEA, UK and Switzerland, on
+  // elsewhere) and any choice made before (localStorage "sbConsent": {a: statistics, m: ads, t: when}). A visitor
+  // with no choice yet (or one over a year old) gets a small box, in the bottom left corner (a sheet along the
+  // bottom on phones): "Accept all", "Only needed", or "Choose" for the two switches. It comes up at the first
+  // wheel, touch, click or key, never by itself while the page is still being drawn, so it can't slow the first
+  // screen down. "Cookie settings" (footer, data-cookies) and links to #cookie-settings open it again, with the switches
+  // out and a close button. Turning a kind off also clears the cookies Google had set for it.
+  (function () {
+    if (!window.SB || !SB.consent) return;
+    var KEY = "sbConsent", YEAR = 365 * 864e5, d = document;
+    var read = function () {
+      try { var c = JSON.parse(localStorage.getItem(KEY) || "null"); return c && c.t > Date.now() - YEAR ? c : null; } catch (err) { return null; }
+    };
+    var clear = function (stats, ads) {
+      var parts = location.hostname.split("."), doms = [""];
+      for (var i = 0; i < parts.length - 1; i++) doms.push("." + parts.slice(i).join("."));
+      d.cookie.split(";").forEach(function (c) {
+        var n = c.split("=")[0].trim();
+        if ((stats && /^_ga(_|$)/.test(n)) || (ads && /^_gcl_/.test(n))) {
+          doms.forEach(function (dom) { d.cookie = n + "=; Max-Age=0; path=/" + (dom ? "; domain=" + dom : ""); });
+        }
+      });
+    };
+    var save = function (a, m) {
+      try { localStorage.setItem(KEY, JSON.stringify({ a: a ? 1 : 0, m: m ? 1 : 0, t: Date.now() })); } catch (err) { /* private mode: asked again next page */ }
+      var g = function (b) { return b ? "granted" : "denied"; };
+      if (window.gtag) window.gtag("consent", "update", { analytics_storage: g(a), ad_storage: g(m), ad_user_data: g(m), ad_personalization: g(m) });
+      if (!a || !m) clear(!a, !m);
+    };
+
+    var box = null, opener = null;
+    var ICON_COOKIE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 3.6 3.6 0 0 1-4.5-4.5A3.6 3.6 0 0 1 12 3Z"/>' +
+      '<path d="M8.5 9h.01M15.5 15h.01M11.5 13h.01M10 17h.01M7 13.5h.01"/></svg>';
+    var make = function () {
+      box = d.createElement("section");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-labelledby", "cc-h");
+      box.setAttribute("aria-describedby", "cc-t");
+      box.innerHTML =
+        '<div class="cc-head"><span class="cc-ic">' + ICON_COOKIE + '</span>' +
+        '<div><p class="cc-k">Cookies</p><h2 class="cc-h" id="cc-h" tabindex="-1">A quick question</h2></div>' +
+        '<button class="cc-x" type="button" aria-label="Close" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>' +
+        '<p class="cc-t" id="cc-t">May we use Google’s cookies to count visits and to see which of our ads help travellers find us? ' +
+        'The website works just the same without them. <a href="/cookie-policy/">Cookie policy</a></p>' +
+        '<div class="cc-more" id="cc-more" hidden>' +
+        '<div class="cc-row"><span class="cc-what"><b>Needed</b><small>Keep the website, your trip letter and our chat working.</small></span><span class="cc-always">Always on</span></div>' +
+        '<label class="cc-row"><span class="cc-what"><b>Statistics</b><small>Google Analytics: how many people visit and what they read.</small></span>' +
+        '<input type="checkbox" role="switch" name="a"></label>' +
+        '<label class="cc-row"><span class="cc-what"><b>Ads</b><small>Google Ads: which of our ads bring travellers to us.</small></span>' +
+        '<input type="checkbox" role="switch" name="m"></label></div>' +
+        '<div class="cc-btns">' +
+        '<button type="button" class="cc-b cc-yes">Accept all</button>' +
+        '<button type="button" class="cc-b cc-no">Only needed</button>' +
+        '<button type="button" class="cc-b cc-save" hidden>Save my choice</button>' +
+        '<button type="button" class="cc-pick" aria-expanded="false" aria-controls="cc-more">Choose</button></div>';
+      box.className = "cc";
+      d.body.appendChild(box);
+      var q = function (s) { return box.querySelector(s); };
+      q(".cc-yes").addEventListener("click", function () { save(1, 1); close(); });
+      q(".cc-no").addEventListener("click", function () { save(0, 0); close(); });
+      q(".cc-save").addEventListener("click", function () { save(q("[name=a]").checked, q("[name=m]").checked); close(); });
+      q(".cc-pick").addEventListener("click", function () { more(true); q("[name=a]").focus(); });
+      q(".cc-x").addEventListener("click", close);
+      box.addEventListener("keydown", function (e) { if (e.key === "Escape" && !q(".cc-x").hidden) close(); });
+    };
+    var more = function (on) {
+      box.classList.toggle("cc-full", on);
+      box.querySelector(".cc-more").hidden = !on;
+      box.querySelector(".cc-save").hidden = !on;
+      box.querySelector(".cc-no").hidden = on;
+      box.querySelector(".cc-pick").hidden = on;
+      box.querySelector(".cc-pick").setAttribute("aria-expanded", on ? "true" : "false");
+    };
+    var open = function (again) {
+      if (!box) make();
+      var c = read();
+      box.querySelector("[name=a]").checked = !!(c && c.a);
+      box.querySelector("[name=m]").checked = !!(c && c.m);
+      box.querySelector(".cc-x").hidden = !again;
+      more(!!again);
+      box.hidden = false;
+      requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.add("in"); }); });
+      if (again) box.querySelector(".cc-h").focus({ preventScroll: true });
+    };
+    var close = function () {
+      if (!box) return;
+      box.classList.remove("in");
+      setTimeout(function () { if (!box.classList.contains("in")) box.hidden = true; }, 400);
+      if (opener && d.contains(opener)) opener.focus({ preventScroll: true });
+      opener = null;
+    };
+    d.addEventListener("click", function (e) {
+      var t = e.target.closest && e.target.closest("[data-cookies], a[href='#cookie-settings']");
+      if (!t) return;
+      e.preventDefault();
+      opener = t;
+      open(true);
+    }, true);
+    if (read()) return;
+    // no choice yet: ask at the visitor's first wheel, touch, click or key (not "scroll": the home page's smooth
+    // scrolling sends one by itself as it starts)
+    var evs = ["wheel", "pointerdown", "keydown", "touchstart"], asked = false;
+    var ask = function () {
+      if (asked) return;
+      asked = true;
+      evs.forEach(function (ev) { removeEventListener(ev, ask, true); });
+      setTimeout(function () { if (!read() && !(box && box.classList.contains("in"))) open(false); }, 700);
+    };
+    evs.forEach(function (ev) { addEventListener(ev, ask, { capture: true, passive: true }); });
+  })();
+
+  // ---- the policy pages (build.py legal_page): "On this page" marks the section being read (the last one whose
+  // heading has gone up under the header), and on phones, where it is a folded list, a jump folds it shut again.
+  (function () {
+    var toc = document.querySelector(".legal-toc");
+    if (!toc) return;
+    var links = [].slice.call(toc.querySelectorAll("a[href^='#']"));
+    var heads = links.map(function (a) { return document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); });
+    var narrow = matchMedia("(max-width: 999px)"), on = -1, ticking = false;
+    links.forEach(function (a) { a.addEventListener("click", function () { if (narrow.matches) toc.open = false; }); });
+    // wide screens always show the list (it has no fold there): open it if the page started narrow and grew
+    var wide = function () { if (!narrow.matches) toc.open = true; };
+    if (narrow.addEventListener) narrow.addEventListener("change", wide);
+    wide();
+    var mark = function () {
+      ticking = false;
+      var now = 0;
+      heads.forEach(function (h, i) { if (h && h.getBoundingClientRect().top < 160) now = i; });
+      if (now === on) return;
+      on = now;
+      links.forEach(function (a, i) {
+        a.classList.toggle("on", i === on);
+        if (i === on) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
+      });
+    };
+    addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
+    mark();
+  })();
 })();
