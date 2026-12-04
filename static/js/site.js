@@ -4711,9 +4711,20 @@
       try { sessionStorage.removeItem(KEY); } catch (err) { /* nothing kept */ }
       done.querySelector(".lt-done-t").textContent = (first ? "Thank you, " + first + ". " : "Thank you. ") + "Your letter is on its way.";
       done.querySelector(".lt-done-s").textContent = "We’ll write back to " + s.email.trim() + " within 24 hours.";
+      // the "not really sent" note is made here, only when it applies: kept in the page itself, Google read it as
+      // part of the contact page
       var demoNote = done.querySelector(".lt-demo");
-      demoNote.hidden = !demo;
-      if (sandbox) demoNote.textContent = "Sandbox: this letter wasn’t really sent. Copies of the site on your computer never send letters, so test as often as you like.";
+      if (demo && !demoNote) {
+        demoNote = document.createElement("p");
+        demoNote.className = "lt-demo";
+        done.insertBefore(demoNote, done.querySelector(".lt-done-btns"));
+      }
+      if (demoNote) {
+        demoNote.hidden = !demo;
+        demoNote.textContent = sandbox
+          ? "Sandbox: this letter wasn’t really sent. Copies of the site on your computer never send letters, so test as often as you like."
+          : "Preview only: this letter wasn’t really sent, because the Web3Forms key in settings.txt isn’t set yet.";
+      }
       // their stamp, kept from the envelope (when it flew: not with reduced motion)
       var keep = done.querySelector(".lt-done-stamp"), stampImg = env.querySelector(".lt-stamp img");
       if (keep) {

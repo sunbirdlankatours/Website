@@ -1,5 +1,5 @@
 ---
-title: "Sunbird Lanka Tours – Utmost Content in Tourism"
+title: "Sri Lanka Tour Packages & Private Drivers – Sunbird Lanka Tours"
 url: /
 layout: home
 description: "Tailor-made Sri Lanka tours, wildlife safaris and MICE events by Sunbird Lanka Tours & Travels, a licensed inbound tour operator since 2010."

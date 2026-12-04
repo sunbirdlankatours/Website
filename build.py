@@ -2811,7 +2811,6 @@ class Builder:
             # their stamp, kept from the envelope that just flew off
             '<div class="lt-done-stamp" aria-hidden="true" hidden><div class="lt-stamp"><img alt=""><span>Sri Lanka</span></div></div>'
             '<h3 class="lt-done-t">Your letter is on its way.</h3><p class="lt-done-s"></p>'
-            '<p class="lt-demo" hidden>Preview only: this letter wasn’t really sent, because the Web3Forms key in settings.txt isn’t set yet.</p>'
             '<p class="lt-done-btns"><a class="btn" href="/tours/">Browse our tours</a><button type="button" class="lt-again">Write another letter</button></p>'
             '</div>'
             '<script type="application/json" class="lt-data">{data}</script>'
@@ -3111,7 +3110,46 @@ class Builder:
                  du=down[0], dn=esc(down[1]), arrow=ICON["arrow"],
                  anchor='<span id="page-start" class="th-end"></span>' if down[0] == "#page-start" else "")
 
-    def page(self, url, title, body, description="", image=None, layout="page", noindex=False):
+    def org_schema(self):
+        """Who we are, for Google (schema.org TravelAgency, on the home page): name, address, phone, logo and our
+        pages elsewhere. No star rating: Google ignores a company's own reviews of itself."""
+        s, base = self.s, self.s.get("url", "")
+        org = {"@context": "https://schema.org", "@type": "TravelAgency", "@id": base + "/#org",
+               "name": s.get("site_name"), "legalName": s.get("company"), "url": base + "/",
+               "logo": base + "/img/logo.png", "image": base + "/img/logo.png",
+               "description": s.get("description"), "telephone": s.get("phone_link"), "email": s.get("email")}
+        # "No. 403, Elakanda Road, Hendala, Wattala 11300, Sri Lanka" -> street, town, postcode
+        parts = [p.strip() for p in (s.get("address") or "").split(",") if p.strip()]
+        if parts:
+            if parts[-1].lower() == "sri lanka":
+                parts.pop()
+            town = re.match(r"^(.*?)\s+(\d{5})$", parts[-1]) if parts else None
+            addr = {"@type": "PostalAddress", "addressCountry": "LK"}
+            if town and len(parts) > 1:
+                addr.update(streetAddress=", ".join(parts[:-1]), addressLocality=town.group(1), postalCode=town.group(2))
+            else:
+                addr["streetAddress"] = ", ".join(parts)
+            org["address"] = addr
+        same = [s.get(k) for k in ("facebook", "instagram", "tripadvisor") if s.get(k)]
+        if same:
+            org["sameAs"] = same
+        return {k: v for k, v in org.items() if v}
+
+    def tour_schema(self, t):
+        """What a tour is, for Google (schema.org TouristTrip): its name, words, photo, who runs it and the places
+        it stops at, in order (from the day headings; day tours have none)."""
+        base = self.s.get("url", "")
+        trip = {"@context": "https://schema.org", "@type": "TouristTrip", "name": t["title"],
+                "description": t.get("summary"), "url": base + quote(t["url"], safe="/#"),
+                "image": (base + t["image"]) if (t.get("image") or "").startswith("/") else t.get("image"),
+                "provider": {"@type": "TravelAgency", "@id": base + "/#org", "name": self.s.get("site_name"), "url": base + "/"}}
+        stops = tour_stops(t)
+        if stops:
+            trip["itinerary"] = {"@type": "ItemList", "numberOfItems": len(stops), "itemListElement": [
+                {"@type": "ListItem", "position": i + 1, "item": {"@type": "Place", "name": p}} for i, p in enumerate(stops)]}
+        return {k: v for k, v in trip.items() if v}
+
+    def page(self, url, title, body, description="", image=None, layout="page", noindex=False, schema=None):
         s = self.s
         full_title = title if s.get("site_name", "") in title else "%s – %s" % (title, s.get("site_name"))
         og_img = (s.get("url") + image) if image and image.startswith("/") else (s.get("url") + "/img/logo.png")
@@ -3150,7 +3188,7 @@ class Builder:
 <meta property="og:url" content="{canon}">
 <meta property="og:image" content="{ogimg}">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="/favicon.png" type="image/png">
+{ld}<link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -3184,6 +3222,9 @@ class Builder:
 """.format(
             title=esc(full_title), desc=esc(description or s.get("description")), canon=esc(s.get("url", "") + quote(url, safe="/#")),
             noindex='<meta name="robots" content="noindex">\n' if noindex else "", site=esc(s.get("site_name")), ogimg=esc(og_img),
+            # the labels for Google (schema.org), when the page has them; "</" kept out so the JSON can't end the script
+            ld=('<script type="application/ld+json">%s</script>\n' % json.dumps(schema, ensure_ascii=False).replace("</", "<\\/")
+                if schema and not noindex else ""),
             ver=self.site.ver, layout=layout, waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
             # pages that open on a full-screen photo get the see-through header (site.css "the header over a photo")
             over=" over-photo" if body.lstrip().startswith(('<section class="tour-hero', '<section class="kg"')) else "",
@@ -3231,7 +3272,7 @@ class Builder:
                 else:
                     body = self.hero(p["title"], p.get("tagline"), p.get("image"), crumbs=[(p["title"], None)]) + body
             self.page(p["url"], p["title"], body, p.get("description"), p.get("image"), p.get("layout", "page"),
-                      noindex=bool(p.get("noindex")) or is_draft(p))
+                      noindex=bool(p.get("noindex")) or is_draft(p), schema=self.org_schema() if p["url"] == "/" else None)
 
     def day_by_day(self, html_):
         """A tour's "## Itinerary" as its own band: one fold-out row per day, and on wide screens a photo
@@ -3411,7 +3452,8 @@ class Builder:
                      + '<section class="band mist" id="enquire"><div class="wrap"><p class="kicker">Plan this trip</p><h2>Enquire about the %s</h2>%s</div></section>' % (esc(t["title"]), self.letter(t))
                      + '<section class="band"><div class="wrap"><p class="kicker">You may also like</p><h2>More tours</h2><div class="grid cards3 tiles">%s</div></div></section>'
                      % "".join(self.card_tour(r) for r in related))
-            self.page(t["url"], t["title"], html_, t.get("summary"), t.get("image"), "tour", noindex=is_draft(t))
+            self.page(t["url"], t["title"], html_, t.get("summary"), t.get("image"), "tour", noindex=is_draft(t),
+                      schema=self.tour_schema(t))
 
     def build_categories(self):
         """One page per tour category at /tours/<file name>/: intro text, its tours, then the other categories."""
