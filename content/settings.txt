@@ -33,6 +33,8 @@ inquiry_api: https://green-sea-c14dsunbird-inquiries.sunbirdlankatours.workers.d
 
 # Google tag (analytics) and Tawk.to live chat
 google_tag: G-EP99JJTL50
+# Google Ads: the "Submit lead form" conversion (send_to), sent with each letter, form or chat that gets through (site.js)
+google_ads_lead: AW-18613252951/FNDgCKDuhsUdENfmvqtF
 tawk_chat: 6826d5949ff758190ef177e5/1irbr4js0
 # Our own chat box in the corner (on), or the Tawk.to bubble above (off)
 chat_box: on

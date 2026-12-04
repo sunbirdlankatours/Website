@@ -3272,6 +3272,8 @@ class Builder:
             cfg["api"] = inquiry_api(s) + "/api/inquiries"
         if gt:
             cfg["consent"] = 1   # the Google tag is on: site.js asks the visitor's cookie choice ("cookies")
+            if s.get("google_ads_lead"):
+                cfg["adsLead"] = s.get("google_ads_lead")   # Google Ads' lead conversion (send_to), with each real lead
         # The fonts are this site's own (static/fonts, their @font-face rules at the top of site.css). The serif
         # (the big titles and the words in the page-change circle) waits for its own letters ("block") instead of
         # first showing a stand-in serif that then snaps over; on a first visit that snap showed in the circle and

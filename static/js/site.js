@@ -3738,9 +3738,17 @@
   // (method letter / form / chat, and the tour when there is one); "contact_click": a tap on our WhatsApp, phone or
   // email (method whatsapp / phone / email, and where on the page it was). In Google Analytics both are marked as
   // key events, and Google Ads takes them from there as its conversions. A sandbox copy only says it in the console.
+  // A lead is also Google Ads' own "Submit lead form" conversion (settings google_ads_lead, the send_to Ads gave us),
+  // so Ads counts it straight away instead of waiting for Analytics.
   var track = function (name, params) {
-    if (sandbox) { if (window.console) console.info("Sandbox: Google would be told", name, JSON.stringify(params)); return; }
-    if (window.gtag) window.gtag("event", name, params);
+    var ads = name === "generate_lead" && cfg.adsLead ? { send_to: cfg.adsLead, value: 1.0, currency: "USD" } : null;
+    if (sandbox) {
+      if (window.console) console.info("Sandbox: Google would be told", name, JSON.stringify(params), ads ? "+ Ads conversion " + ads.send_to : "");
+      return;
+    }
+    if (!window.gtag) return;
+    window.gtag("event", name, params);
+    if (ads) window.gtag("event", "conversion", ads);
   };
   var lead = function (data) {
     var p = { method: String(data.form || "form").toLowerCase() };

@@ -53,6 +53,8 @@ With your permission, Google Ads tells us when a visit came from one of our ads,
 <tr><td data-l="Name"><code>_gcl_aw</code>, <code>_gcl_gs</code></td><td data-l="Set by">Google Ads</td><td data-l="What it does">Keeps the details of the ad you clicked, so we can see whether it led to a message.</td><td data-l="Kept for">90 days</td></tr>
 </tbody></table></div>
 
+Google may also use its own cookies on its own websites (such as google.com and doubleclick.net) for the same purpose, under [Google's own cookie policy](https://policies.google.com/technologies/cookies).
+
 ### Counting visits without cookies {#counting}
 
 Our host, Cloudflare, also counts page visits for us. It uses no cookies and does not follow you from site to site.
