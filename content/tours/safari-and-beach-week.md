@@ -26,7 +26,7 @@ Wild animals first, then the sea. This week stays in the south, so the drives ar
 
 ## Itinerary
 
-### Day 1 · Udawalawe · Elephants on day one
+### Day 1 · Colombo → Udawalawe · Elephants on day one
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive south on the expressway to Udawalawe (about 4 hours)

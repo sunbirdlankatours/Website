@@ -21,7 +21,7 @@ Ayurveda works best when you give it time. After a night in Kandy, you settle in
 
 ## Itinerary
 
-### Day 1 · Kandy · Arrive in the hills
+### Day 1 · Colombo → Kandy · Arrive in the hills
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Kandy (about 3 hours)

@@ -26,7 +26,7 @@ Made for families with young children: short drives, two big wildlife moments an
 
 ## Itinerary
 
-### Day 1 · Udawalawe · Straight to the elephants
+### Day 1 · Colombo → Udawalawe · Straight to the elephants
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive south on the expressway to Udawalawe (about 4 hours)

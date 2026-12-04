@@ -21,7 +21,7 @@ A short escape for two that stays in the green, cool hills. Two nights in Kandy 
 
 ## Itinerary
 
-### Day 1 · Kandy · Arrive in the hills
+### Day 1 · Colombo → Kandy · Arrive in the hills
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Kandy (about 3 hours)

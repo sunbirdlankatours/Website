@@ -22,7 +22,7 @@ A week just for the two of you, at an easy pace. Start in Kandy, ride the train 
 
 ## Itinerary
 
-### Day 1 · Kandy · Arrive in the hills
+### Day 1 · Colombo → Kandy · Arrive in the hills
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Kandy (about 3 hours)

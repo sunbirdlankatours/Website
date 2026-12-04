@@ -23,7 +23,7 @@ One week, and you want to see the Sri Lanka from the photos? This is it: the roc
 
 ## Itinerary
 
-### Day 1 · Sigiriya · Arrive and head inland
+### Day 1 · Colombo → Sigiriya · Arrive and head inland
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Sigiriya (about 4 hours)

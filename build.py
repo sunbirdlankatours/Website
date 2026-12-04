@@ -1285,7 +1285,9 @@ class Builder:
 
     def tour_route(self, t):
         """The places a tour stops at, in the order of its days, as (name, key); a place repeats when the tour
-        comes back to it. Day tours have no day headings: their one place comes from the title or text."""
+        comes back to it. Day tours have no day headings: their places are the ones the title names, in its order
+        ("Sigiriya & Dambulla Day Trip"), else the first one the text names. A day trip "from Colombo" (or
+        Negombo), as its title or tagline says, starts there, so its map shows the drive out too."""
         route = []
         for h in re.findall(r"^###\s+(.*)$", t.get("body", ""), flags=re.M):
             parts = h.split(" · ")
@@ -1295,12 +1297,19 @@ class Builder:
                         if not route or route[-1][1] != pt[1]:
                             route.append(pt)
         if not route and tour_days(t) == 1:
-            for text in (t["title"], t.get("body", "")[:600]):
-                hit = [p["short"] for p in self.site.places if p["ll"] and self.place_match(p, text)]
-                hit = hit or [k.title() for k in MAP_POINTS if re.search(r"\b%s\b" % re.escape(k), text, re.I)]
+            start = re.search(r"\bfrom (colombo|negombo)\b", "%s %s" % (t["title"], t.get("tagline", "")), re.I)
+            start = start.group(1).lower() if start else None
+            for text, every in ((t["title"], True), (t.get("body", "")[:600], False)):
+                where = lambda name: re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text, re.I)
+                hit = sorted((where(p["short"]).start(), p["short"]) for p in self.site.places
+                             if p["ll"] and where(p["short"]))
+                hit = hit or sorted((where(k).start(), k.title()) for k in MAP_POINTS if where(k))
+                hit = [n for _, n in hit if n.lower() != start]
                 if hit:
-                    route = [(hit[0], hit[0].lower())]
+                    route = [(n, n.lower()) for n in (hit if every else hit[:1])]
                     break
+            if route and start:
+                route.insert(0, (start.title(), start))
         return route
 
     def coast_rings(self):
@@ -1614,7 +1623,7 @@ class Builder:
             if key not in seen:
                 seen.add(key)
                 stops.append((name, spots[key][0], spots[key][1], along[i] / total))
-        names = self.name_spots([(name.upper(), x, y) for name, x, y, _ in stops], fs, ls)
+        names = self.name_spots([(name.upper(), x, y) for name, x, y, _ in stops], fs, ls, snug=True)
         marks, regions = [], []
         for k, ((name, x, y, d), best) in enumerate(zip(stops, names)):
             r = self.region_at((x, y)) if weather else None
@@ -1626,13 +1635,14 @@ class Builder:
                              tx=best[0], ty=best[1], a=best[2], txt=esc(name.upper())))
         return path, "".join(marks), [s[0] for s in stops], regions
 
-    def name_spots(self, dots, fs, ls=1.2, cw=.66, g=13, room=0, keep=9, clear=False):
+    def name_spots(self, dots, fs, ls=1.2, cw=.66, g=13, room=0, keep=9, clear=False, snug=False):
         """Where to write each name beside its dot on the engraved island, as (x, y, text-anchor) in TMAP_VB units.
         A name tries the side out to sea first, then the other side, above, below and the corners, and takes the
         first spot that doesn't cover another name or dot. dots: [(name as written, x, y)]; cw: a letter's width
         as a share of the font size (.66 for capitals); room: how far past the map's sides a name may reach;
         keep: how far a name stays from the other dots. clear: for crowded maps - the most crowded places choose
-        first, and a name whose nearest dot isn't its own (so it could be read as another place's) is avoided."""
+        first, and a name whose nearest dot isn't its own (so it could be read as another place's) is avoided.
+        snug: names measured a little closer (narrow spaces, margin may cross the map's edge), for the tour maps."""
         vx, vy, vw, vh = TMAP_VB
         vx, vw = vx - room, vw + 2 * room
         W = self.site.map["width"]
@@ -1647,7 +1657,9 @@ class Builder:
 
         for k in order:
             txt, x, y = dots[k]
-            w = len(txt) * (cw * fs + ls)
+            # snug (the tour maps): a space counts about a third as wide as a capital, so "ARUGAM BAY" fits over its
+            # dot by the east coast instead of crowding Ella's name
+            w = sum((cw * fs if ch != " " or not snug else .3 * fs) + ls for ch in txt)
             sides = [(x + g, y + fs * .36, "start"), (x - g, y + fs * .36, "end")]
             if x < W * .4:
                 sides.reverse()
@@ -1659,7 +1671,9 @@ class Builder:
                 return (x0 - 3, c[1] - fs * .8, x0 + w + 3, c[1] + fs * .15)
 
             def cost(b):
-                c = 0 if vx <= b[0] and b[2] <= vx + vw and vy <= b[1] and b[3] <= vy + vh else 1e6
+                # (snug: the name itself must stay on the map; its 3-unit margin, which keeps names apart, may not)
+                m = 3 if snug else 0
+                c = 0 if vx <= b[0] + m and b[2] - m <= vx + vw and vy <= b[1] and b[3] <= vy + vh else 1e6
                 for j, q in enumerate(boxes):
                     if j == k:   # its own dot: just not on top of it
                         q = (x - 9, y - 9, x + 9, y + 9)

@@ -21,7 +21,7 @@ Short on time? This five-day trip keeps the drives short and the sights big. Two
 
 ## Itinerary
 
-### Day 1 · Sigiriya · Into the Cultural Triangle
+### Day 1 · Colombo → Sigiriya · Into the Cultural Triangle
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Sigiriya (about 4 hours, with a tea stop on the way)

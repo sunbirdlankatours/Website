@@ -22,7 +22,7 @@ Six days on the move for a group of friends, in the sunniest corner of the islan
 
 ## Itinerary
 
-### Day 1 · Sigiriya · Into the Cultural Triangle
+### Day 1 · Colombo → Sigiriya · Into the Cultural Triangle
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Sigiriya (about 4 hours)

@@ -25,7 +25,7 @@ For friends who'd rather be doing than looking. White-water rafting in the rainf
 
 ## Itinerary
 
-### Day 1 · Kitulgala · Straight into the rapids
+### Day 1 · Colombo → Kitulgala · Straight into the rapids
 
 - Meet your driver-guide at Bandaranaike International Airport (CMB)
 - Drive to Kitulgala (about 2.5 hours)
