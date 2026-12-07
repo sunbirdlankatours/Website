@@ -4,7 +4,7 @@ url: /privacy-policy/
 layout: legal
 tab: "Privacy"
 tagline: "Your information, and what we do with it"
-updated: "4 December 2026"
+updated: "7 December 2026"
 description: "How Sunbird Lanka Tours collects, uses and protects your personal information when you visit sunbirdtours.lk or plan a trip with us, and the choices you have."
 ---
 
@@ -38,6 +38,8 @@ Sunbird Lanka Tours & Travels (Pvt) Ltd is a tour company based in Sri Lanka. We
 
 **When you visit the website**, your browser sends technical information such as your internet (IP) address, browser type and the page you asked for. Our host uses it to deliver and protect the site. To stop spam, our enquiry box keeps a scrambled code made from your IP address, never the address itself. Cookies and similar storage are explained in our [Cookie Policy](/cookie-policy/).
 
+**When you open an itinerary we send you**, as a link to your plan, we note when it was opened, in which country and on what kind of device (for example an iPhone or a Windows computer). We learn the country from our host, Cloudflare, and we don't keep your IP address. We note an open only after the plan has been on your screen for a few seconds. We use this only to know that your plan reached you, so we can check with you if it didn't.
+
 This website never asks for card or bank details.
 
 ### Why we use it {#why}
@@ -45,6 +47,7 @@ This website never asks for card or bank details.
 - **To answer you and plan your trip**, because you asked us to. This is a step towards a contract with you.
 - **To run your tour**, for example by booking hotels, drivers, guides and entry tickets. This is needed to carry out our contract with you.
 - **To keep accounts and meet the law**, where tax, accounting or other laws require us to keep records.
+- **To know that your itinerary reached you**, from the note we make when its link is opened. We have a fair business interest in making sure the plan we made for you arrived.
 - **To say thank you after your trip** and invite you to share a review. We do this because we have a fair business interest in it, and you can tell us to stop at any time.
 - **To understand how our website is used and which of our ads work.** Where the law asks for it, we do this only with your consent (Google Analytics and Google Ads cookies). When a visit leads to a letter, a chat or a tap on our WhatsApp, phone or email, Google is told that it happened, but never what you wrote or who you are. Cloudflare counts visits without cookies, which helps us keep the site working well.
 
@@ -73,7 +76,7 @@ Some of the services above store information outside Sri Lanka, for example in t
 
 We keep your information for as long as we need it to answer you, plan and run your trip and look after you afterwards. After that, we keep it for as long as accounting and tax rules require. You can ask us to delete it sooner (see [your rights](#rights)).
 
-A website chat is deleted automatically one year after its last message. The chat key kept in your own browser expires after 7 days. Your cookie choice is remembered for 12 months, and then we ask again.
+The note of when, where and on what your itinerary was opened is deleted a month after your trip ends, and we never keep it for more than six months. After that, only the number of times it was opened remains. A website chat is deleted automatically one year after its last message. The chat key kept in your own browser expires after 7 days. Your cookie choice is remembered for 12 months, and then we ask again.
 
 ### Keeping it safe {#safe}
 

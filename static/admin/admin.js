@@ -2154,6 +2154,7 @@
             : await inqApi('POST', '/api/setup', '', { code: code.value, name: name.value, email: email.value, password: pass.value });
           inqAuth.set(d.token, remember.checked);
           inqAuth.user = d.user;
+          markTeamDevice();
           inq.items = null;
           await done();
           toast(mode === 'in' ? 'Signed in as ' + (d.user.name || d.user.email)
@@ -2340,8 +2341,7 @@
           + (first || 'they') + ' see the new version as soon as it’s uploaded.', 'Replace')) return;
         upload(fl, text, drop);
       });
-      return h('section.card.inq-itin', h('div.card-head', h('h2', 'Itinerary'),
-        h('p.card-help', tripOpened(tr) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
+      return h('section.card.inq-itin', h('div.card-head', h('h2', 'Itinerary'), seenHelp(tr)), seenList(tr),
       tr.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Switch it on again on ', h('a', { href: '#/trips/' + tr.id }, 'their trip page'), '.'),
       h('div.tr-link', h('input', { type: 'text', readOnly: true, value: tr.link, onfocus: e => e.target.select() }),
         h('button.btn', { type: 'button', onclick: () => copyLink(tr.link) }, icon('copy'), 'Copy link'),
@@ -2557,6 +2557,39 @@
     + '\n\nIf you enjoyed your time with us, a review on Tripadvisor or Google would mean a lot to us.';
   const thanksWa = it => 'https://wa.me/' + waDigits(it.phone) + '?text=' + encodeURIComponent(thanksMsg(it));
   const tripOpened = it => (it.opens ? 'Opened ' + plural(it.opens, 'time') + ' · last ' + whenText(it.last_open) : 'Not opened yet');
+  // Who saw the itinerary (2026-12-07): each time the plan was really on someone's screen, the Worker keeps the time,
+  // the country and the kind of device (never more; deleted a month after the trip). Here: one line per device and
+  // country, and whether that's the country their letter came from.
+  const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { return null; } })();
+  const countryName = c => { if (!c) return 'country unknown'; try { return (regionNames && regionNames.of(c)) || c; } catch (e) { return c; } };
+  const COUNTRY_ALSO = { GB: ['uk', 'england', 'scotland', 'wales', 'northern ireland', 'great britain', 'britain'],
+    US: ['usa', 'us', 'america', 'united states of america'], AE: ['uae'], NL: ['holland'], TR: ['turkey'], CZ: ['czech republic'],
+    KR: ['korea'], RU: ['russia'], DE: ['deutschland'], CH: ['schweiz', 'suisse'] };
+  const sameCountry = (c, text) => {
+    const t = String(text || '').toLowerCase().replace(/^the\s+/, '').trim();
+    return !!c && !!t && (t === countryName(c).toLowerCase() || (COUNTRY_ALSO[c] || []).includes(t));
+  };
+  const SEEN_HELP = 'Counted once the plan has been on their screen for a few seconds. Link previews, “See their page” and browsers where one of you is signed in to this panel aren’t counted.';
+  const seenHelp = it => h('p.card-help', tripOpened(it) + '. ' + SEEN_HELP);
+  function seenList(it) {
+    const g = new Map();
+    for (const x of it.seen || []) {
+      const k = x.d + '|' + x.c;
+      const o = g.get(k) || { d: x.d, c: x.c, n: 0, last: '' };
+      o.n++;
+      if (x.t > o.last) o.last = x.t;
+      g.set(k, o);
+    }
+    if (!g.size) return null;
+    return h('ul.tr-seen', [...g.values()].sort((a, b) => (a.last < b.last ? 1 : -1)).map(o => h('li',
+      h('b', o.d), ' · ' + countryName(o.c) + ' · ' + plural(o.n, 'time') + ', last ' + whenText(o.last),
+      sameCountry(o.c, it.country) ? h('span.tr-seen-tag.ok', '✓ same country as their letter')
+        : o.c === 'LK' ? h('span.tr-seen-tag', 'maybe one of us?') : null)));
+  }
+  // this browser is the team's: when one of you opens a client's itinerary link here, it isn't counted (trips.js)
+  const markTeamDevice = () => {
+    try { document.cookie = 'sb_team=1; path=/itinerary; max-age=31536000; samesite=lax' + (location.protocol === 'https:' ? '; secure' : ''); } catch (e) { /* cookies blocked */ }
+  };
   async function copyLink(link) {
     try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (e) { window.prompt('Copy this link:', link); }
   }
@@ -2877,8 +2910,7 @@
           again();
         } catch (e) { toast(e.message, { bad: true }); }
       };
-      return h('section.card', h('div.card-head', h('h2', 'Itinerary'),
-        h('p.card-help', tripOpened(it) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
+      return h('section.card', h('div.card-head', h('h2', 'Itinerary'), seenHelp(it)), seenList(it),
       it.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Anyone who opens it sees “This itinerary has been put away”.'),
       h('div.tr-link', h('input', { type: 'text', readOnly: true, value: it.link, onfocus: e => e.target.select() }), it.active ? tripButtons(it) : null,
         h('a.btn', { href: it.link + '?team', target: '_blank', rel: 'noopener', title: 'See the page the client sees (your visit isn’t counted)' }, icon('ext'), 'See their page')),
@@ -4271,6 +4303,7 @@
     app.replaceChildren(h('p.boot', 'Checking your sign-in…'));
     try {
       inqAuth.user = (await inqApi('GET', '/api/me')).user;
+      markTeamDevice();
     } catch (e) {
       if (e.status === 401) return teamLogin(e.message);
       app.replaceChildren(h('div.login', h('div.login-box', h('h1', 'Could not check your sign-in'), h('p', e.message),

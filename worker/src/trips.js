@@ -25,7 +25,9 @@
    The thank-you card and its photos: see thanks.js.
    Anyone with the link (sunbirdtours.lk/itinerary/* is routed to this Worker, see wrangler.toml):
      GET    /itinerary/<key>                 the client's page
-     GET    /itinerary/<key>/itinerary.pdf   the PDF (?download=1 saves it instead of opening it) */
+     GET    /itinerary/<key>/itinerary.pdf   the PDF (?download=1 saves it instead of opening it)
+     POST   /itinerary/<key>/seen            sent by the page itself once the plan has been on the screen for a few
+                                             seconds: that is when an open is counted (see noteSeen) */
 
 import { stop, json, iso, readJson } from "./common.js";
 
@@ -74,6 +76,7 @@ const COLUMNS = {
   photo_bytes: "INTEGER NOT NULL DEFAULT 0",
   card_v: "INTEGER NOT NULL DEFAULT 0", card_size: "INTEGER NOT NULL DEFAULT 0", // the card picture (link previews)
   put_away: "TEXT NOT NULL DEFAULT ''",         // when the PDF and photos were removed to free the space
+  seen: "TEXT NOT NULL DEFAULT ''",             // each time the plan was seen (JSON): [{t: time, c: country code, d: device}]
 };
 let upgraded = null;
 export function upgrade(db) {
@@ -104,6 +107,30 @@ const linkBase = env => String(env.TRIP_BASE || siteUrl(env) + PATH + "/");
 export const thanksBase = env => String(env.THANKS_BASE || siteUrl(env) + "/thanks/");
 export const whatsapp = env => String(env.WHATSAPP || "94766800130").replace(/\D/g, "");
 
+// ------------------------------------------------------------------ who saw the itinerary
+// Each time the plan is seen we keep only the time, the country (from Cloudflare, never the IP address) and the
+// kind of device, so the team can tell whether it reached the right person. The privacy policy says so. The list
+// is deleted a month after the trip ends, and nothing in it is ever older than six months; the plain count stays.
+const SEEN_MAX_DAYS = 183, SEEN_AFTER_TRIP = 31, SEEN_MAX = 60;
+// a team member's browser (the admin panel marks it when they sign in): their own opens aren't counted
+const TEAM_COOKIE = /(?:^|;\s*)sb_team=1(?:;|$)/;
+export function keepSeen(log, row, now = Date.now()) {
+  if (!Array.isArray(log) || !log.length) return [];
+  if (row.date_to && Date.parse(row.date_to + "T00:00:00Z") + (SEEN_AFTER_TRIP + 1) * 864e5 < now) return [];
+  return log.filter(x => x && x.t && now - Date.parse(x.t) < SEEN_MAX_DAYS * 864e5).slice(-SEEN_MAX);
+}
+const seenText = log => (log.length ? JSON.stringify(log) : "");
+export function deviceOf(ua) {
+  if (/iPad/.test(ua)) return "iPad";
+  if (/iPhone|iPod/.test(ua)) return "iPhone";
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android phone" : "Android tablet";
+  if (/Windows/.test(ua)) return "Windows computer";
+  if (/CrOS/.test(ua)) return "Chromebook";
+  if (/Macintosh|Mac OS X/.test(ua)) return "Mac"; // (an iPad asking for the computer version says Mac too)
+  if (/Linux/.test(ua)) return "Linux computer";
+  return "Other device";
+}
+
 export function store(env) {
   if (!env.TRIPS) {
     stop(503, "Client trips aren’t switched on yet: the inquiry box needs its KV space for the PDFs (TRIPS, see README.md → Client trips).", { setup: "kv" });
@@ -132,7 +159,7 @@ export const out = (r, env) => {
     email: r.email, country: r.country, tour: r.tour, from: r.date_from, to: r.date_to, people: r.people, note: r.note,
     inquiry: r.inquiry || 0,
     has_pdf: has, file_name: has ? r.file_name : "", size: r.size, version: r.version, active: !!r.active,
-    opens: r.opens, last_open: r.last_open,
+    opens: r.opens, last_open: r.last_open, seen: keepSeen(parse(r.seen, []), r),
     thanks: parse(r.thanks, null), thanks_on: !!r.thanks_on, thanks_link: thanksBase(env) + r.slug,
     thanks_sent: r.thanks_sent, thanks_opens: r.thanks_opens, thanks_last: r.thanks_last, taps: parse(r.taps, {}),
     photos: parse(r.photos, []), photo_bytes: r.photo_bytes,
@@ -178,6 +205,12 @@ async function readPdf(request) {
 // ------------------------------------------------------------------ the team's side
 export async function list({ env, db }) {
   const rows = (await db.prepare("SELECT * FROM trips ORDER BY id DESC LIMIT 500").all()).results || [];
+  // the "who saw it" lists past their time are deleted for good here (the team opens this list every day)
+  const old = rows.filter(r => r.seen && seenText(keepSeen(parse(r.seen, []), r)) !== r.seen);
+  if (old.length) {
+    await db.batch(old.map(r => db.prepare("UPDATE trips SET seen = ? WHERE id = ?").bind(seenText(keepSeen(parse(r.seen, []), r)), r.id)))
+      .catch(e => console.error(e));
+  }
   return json({ items: rows.map(r => out(r, env)), on: !!env.TRIPS, used: await usedSpace(db), space: SPACE });
 }
 
@@ -294,32 +327,54 @@ export async function remove({ url, env, db }) {
 export async function visit(request, env, ctx, ready) {
   const url = new URL(request.url);
   const m = request.method;
-  let nonce = "";
+  let nonce = "", ping = false;
   try {
     nonce = newSlug() + newSlug();
-    if (m !== "GET" && m !== "HEAD") return page(env, nonce, m, gone(env, "notfound"), 405);
     const parts = url.pathname.slice(PATH.length).split("/").filter(Boolean);
     const slug = (parts[0] || "").toLowerCase();
     const sub = parts.slice(1).join("/");
+    ping = sub === "seen" && m === "POST";
+    if (!ping && m !== "GET" && m !== "HEAD") return page(env, nonce, m, gone(env, "notfound"), 405);
     if (!slug) return Response.redirect(siteUrl(env) + "/", 302);
-    if (!KEY_RX.test(slug) || (sub && sub !== "itinerary.pdf")) return page(env, nonce, m, gone(env, "notfound"), 404);
+    if (!KEY_RX.test(slug) || (sub && sub !== "itinerary.pdf" && !ping)) return page(env, nonce, m, gone(env, "notfound"), 404);
     if (!env.DB) return page(env, nonce, m, gone(env, "error"), 503);
     await ready(env.DB);
     const row = await env.DB.prepare("SELECT * FROM trips WHERE slug = ?").bind(slug).first();
+    if (ping) return await noteSeen(request, env, row);
     if (!row) return page(env, nonce, m, gone(env, "notfound"), 404);
     if (!row.active) return page(env, nonce, m, gone(env, "off", row), 410);
     if (!(row.version > 0 && row.size > 0)) return page(env, nonce, m, gone(env, "notyet", row), 404); // a trip with no PDF yet
     if (sub) return await servePdf(request, env, url, row);
-
-    // the client (not a link preview, not the team checking it) opened the link
-    if (m === "GET" && !url.searchParams.has("team") && !ROBOT.test(request.headers.get("User-Agent") || "")) {
-      ctx.waitUntil(env.DB.prepare("UPDATE trips SET opens = opens + 1, last_open = ? WHERE id = ?").bind(iso(), row.id).run().catch(e => console.error(e)));
-    }
-    return viewer(env, row, nonce, m);
+    // (opening the page isn't counted by itself: the page tells us once the plan has really been on the screen)
+    return viewer(env, row, nonce, m, url.searchParams.has("team"));
   } catch (e) {
     console.error(e);
+    if (ping) return new Response(null, { status: 204 });
     return page(env, nonce || "x", m, gone(env, "error"), 500);
   }
+}
+
+// The page says the plan has been on the screen for a few seconds: someone really looked at it. Robots and link
+// previews never get that far. Not counted: the team's own browsers (the sb_team mark), "See their page" (the page
+// doesn't send it then), and the same device in the same country again within half an hour (a reload).
+async function noteSeen(request, env, row) {
+  const done = new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } }); // the same answer always
+  if (!row || !row.active || !(row.version > 0 && row.size > 0)) return done;
+  const ua = request.headers.get("User-Agent") || "";
+  if (!ua || ROBOT.test(ua)) return done;
+  if (TEAM_COOKIE.test(request.headers.get("Cookie") || "")) return done;
+  const from = request.headers.get("Sec-Fetch-Site");
+  if (from && from !== "same-origin") return done; // only the itinerary page itself sends this
+  const now = iso();
+  const cc = String((request.cf && request.cf.country) || "").toUpperCase();
+  const entry = { t: now, c: /^[A-Z]{2}$/.test(cc) && cc !== "XX" && cc !== "T1" ? cc : "", d: deviceOf(ua) };
+  const log = keepSeen(parse(row.seen, []), row);
+  const same = log.filter(x => x.d === entry.d && x.c === entry.c).pop();
+  if (same && Date.parse(now) - Date.parse(same.t) < 30 * 60000) return done;
+  log.push(entry);
+  await env.DB.prepare("UPDATE trips SET opens = opens + 1, last_open = ?, seen = ? WHERE id = ?")
+    .bind(now, seenText(log.slice(-SEEN_MAX)), row.id).run();
+  return done;
 }
 
 async function servePdf(request, env, url, row) {
@@ -419,11 +474,12 @@ ${p.script ? `<script nonce="${nonce}">${p.script}</script>` : ""}
 // The client's link: the logo for a moment while the PDF loads, then the PDF itself, page after page,
 // with nothing else but a small round "save" button. PDF.js draws the pages in the page, so it looks the
 // same on every phone (Android browsers, and WhatsApp's own, can't show a PDF by themselves).
-function viewer(env, row, nonce, method) {
+function viewer(env, row, nonce, method, team) {
   const site = siteUrl(env);
   const lib = site + PDFJS;
   const link = linkBase(env) + row.slug;
   const pdf = PATH + "/" + row.slug + "/itinerary.pdf?v=" + row.version;
+  const seenUrl = team ? "" : PATH + "/" + row.slug + "/seen"; // the team's own look ("See their page") isn't counted
   const title = row.client ? "Sri Lanka itinerary for " + row.client : (row.title || "Your Sri Lanka itinerary") + " · Sunbird Lanka Tours";
   const desc = (row.title ? row.title + ". " : "") + "Your day-by-day plan from Sunbird Lanka Tours.";
   const html = `<!doctype html>
@@ -447,9 +503,21 @@ ${ogTags(env, { title, desc, url: link })}
   <noscript><a class="plain" href="${esc(pdf)}">Open the itinerary (PDF)</a></noscript>
 </div>
 <main class="pages" id="pages" aria-label="${esc(row.title || "The itinerary")}"></main>
+<p class="note">We can see when this plan is opened, so we know it reached you. <a href="${site}/privacy-policy/#what">Privacy policy</a></p>
 <a class="save" id="save" href="${esc(pdf)}&amp;download=1" aria-label="Save the PDF" title="Save the PDF" hidden>
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>
 </a>
+<script nonce="${nonce}">
+// tell Sunbird once that the plan was seen (only the time, the country and the kind of device are kept: see the note)
+window.sbSeen = function () {
+  var u = ${JSON.stringify(seenUrl)};
+  if (!u || window.sbSeenSent) return;
+  window.sbSeenSent = true;
+  try { if (!(navigator.sendBeacon && navigator.sendBeacon(u))) fetch(u, { method: "POST", keepalive: true }).catch(function () {}); } catch (e) { /* not counted, that's all */ }
+};
+// the PDF itself, when the page can't show it: choosing to open it counts as seeing it
+document.getElementById("plain").addEventListener("click", window.sbSeen);
+</script>
 <script nonce="${nonce}" nomodule>document.getElementById("bar").hidden=true;document.getElementById("plain").hidden=false;</script>
 <script nonce="${nonce}">setTimeout(function () { // still not showing after 15 s (a very old phone?): offer the PDF itself
   if (!document.body.classList.contains("ready")) document.getElementById("plain").hidden = false;
@@ -548,6 +616,14 @@ try {
     document.body.classList.add("ready");
     save.hidden = false;
     setTimeout(() => splash.remove(), 700);
+    // counted once the plan has been on the screen for 3 seconds in a row (a robot never gets this far)
+    let wait = null;
+    const watch = () => {
+      clearTimeout(wait);
+      if (document.visibilityState === "visible") wait = setTimeout(window.sbSeen, 3000);
+    };
+    document.addEventListener("visibilitychange", watch);
+    watch();
   }, Math.max(0, 900 - (performance.now() - shownAt)));
 
   let queue = Promise.resolve(); // one page at a time, nearest first
@@ -581,8 +657,11 @@ body{margin:0;min-height:100vh;background:#e9e6de;font:500 16px/1.5 system-ui,-a
 .bar{width:min(150px,40vw);height:3px;border-radius:3px;background:rgba(17,61,72,.1);overflow:hidden;animation:rise .8s .25s ease both}
 .bar i{display:block;width:0;height:100%;border-radius:3px;background:#f2c75c;transition:width .25s ease}
 .plain{color:#1d75bb;font-weight:600}
-.pages{max-width:920px;margin:0 auto;padding:6px 0 90px;opacity:0;transition:opacity .6s ease}
-.ready .pages{opacity:1}
+.pages{max-width:920px;margin:0 auto;padding:6px 0 0;opacity:0;transition:opacity .6s ease}
+.ready .pages,.ready .note{opacity:1}
+.note{max-width:920px;margin:0 auto;padding:12px 76px 96px;text-align:center;font-size:12.5px;line-height:1.5;font-weight:400;color:#7d8a8c;
+  opacity:0;transition:opacity .6s ease}
+.note a{color:inherit}
 .page{position:relative;width:100%;margin:0 0 6px;background:#fff}
 .page img{display:block;width:100%;height:100%}
 .lk{position:absolute;display:block;border-radius:3px;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease}
@@ -595,7 +674,8 @@ body{margin:0;min-height:100vh;background:#e9e6de;font:500 16px/1.5 system-ui,-a
 .save:active{transform:scale(.94)}
 .save svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 @media (min-width:700px){
-  .pages{padding:28px 28px 100px}
+  .pages{padding:28px 28px 0}
+  .note{padding:0 28px 100px}
   .page{margin-bottom:22px;box-shadow:0 2px 16px rgba(17,61,72,.12)}
 }
 @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

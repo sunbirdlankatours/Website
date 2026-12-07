@@ -665,6 +665,12 @@ body.has-savebar .toasts { bottom: 92px; }
 .tr-file { display: flex; align-items: center; gap: 8px; margin: 18px 0 12px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .tr-file .ic { width: 18px; height: 18px; flex: none; }
 .tr-file b { color: var(--ink); }
+/* who saw the itinerary: one line per device and country */
+.tr-seen { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.tr-seen li { padding: 9px 12px; background: var(--paper); border-radius: var(--radius); }
+.tr-seen b { color: var(--ink); font-weight: 600; }
+.tr-seen-tag { display: inline-block; margin-left: 8px; padding: 1px 9px; border-radius: 99px; font-size: 12.5px; font-weight: 600; background: var(--line-soft); color: var(--muted); }
+.tr-seen-tag.ok { background: #e3f3ea; color: var(--green); }
 .tr-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 16px 0 0; }
 .tr-card-foot .f-help { flex: 1 1 260px; }
 .tr-make a.small { font-weight: 600; }
