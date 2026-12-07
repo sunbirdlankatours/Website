@@ -1979,7 +1979,9 @@
   // Trip letters and enquiry forms from the website. They are kept by the inquiry box, a Cloudflare
   // Worker (worker/ in the project) at the address inquiry_api in settings.txt. The team signs in to it
   // with their own email and password (the Team page), apart from saving the website's files.
-  const INQ_STATUS = [['new', 'New'], ['replied', 'Replied'], ['booked', 'Booked'], ['closed', 'Closed']];
+  // the way a letter goes (2026-12-07): the reply carries the itinerary ("replied" = Itinerary sent), they like it and
+  // book (Booked: from then on they're under Client trips), or they don't (Closed)
+  const INQ_STATUS = [['new', 'New'], ['replied', 'Itinerary sent'], ['booked', 'Booked'], ['closed', 'Closed']];
   const inq = { items: null, counts: {}, more: false, filter: 'new', q: '', error: null };
   const inqBase = () => String(S.cfg.inquiry_api || '').replace(/\/+$/, '');
 
@@ -2081,7 +2083,9 @@
     return [d.tour || (d.form === 'Letter' ? 'Trip plan' : 'Enquiry'), daysText(d.days), d.arrival || d.arrival_date].filter(Boolean).join(' · ');
   };
   const daysText = v => (/^\d+$/.test(v || '') ? plural(+v, 'day') : v);
-  const statusPill = s => h('span.inq-pill.' + s, (INQ_STATUS.find(x => x[0] === s) || [s, s])[1]);
+  // a travel agent gets an answer rather than an itinerary, so theirs says Replied
+  const statusName = (s, it) => (s === 'replied' && it && isAgent(it) ? 'Replied' : (INQ_STATUS.find(x => x[0] === s) || [s, s])[1]);
+  const statusPill = (s, it) => h('span.inq-pill.' + s, statusName(s, it));
 
   function inquiryBlocked(e) {
     if (!inqBase()) {
@@ -2182,7 +2186,13 @@
         return blank(inquiryBlocked(e));
       }
     }
-    if (id) return viewInquiry(Number(id));
+    if (id) {
+      // a letter newer than the list in memory: fetch the list again
+      if (!inq.items.some(x => x.id === Number(id))) await loadInquiries().catch(() => { /* "not found" says it */ });
+      // the client trips too: the one made for this inquiry holds its itinerary link
+      if (!trip.items) await loadTrips().catch(() => { /* the page says so where the itinerary goes */ });
+      return viewInquiry(Number(id));
+    }
 
     const chips = h('div.inq-chips');
     const search = h('input.search', { type: 'search', placeholder: 'Search names, emails, tours…', value: inq.q });
@@ -2204,7 +2214,7 @@
       list.replaceChildren(...rows.map(it => h('a.doc-row.inq-row' + (it.status === 'new' ? '.unread' : ''), { href: '#/inquiries/' + it.id },
         h('div.inq-av' + (isAgent(it) ? '.agent' : ''), (it.name || '?').trim().charAt(0).toUpperCase()),
         h('div.dr-text', h('b', it.name, it.country ? h('span.inq-country', ' · ' + it.country) : null), h('small', inqTrip(it))),
-        h('div.inq-side', h('small.inq-when', { title: fullDate(it.created) }, whenText(it.created)), statusPill(it.status)))));
+        h('div.inq-side', h('small.inq-when', { title: fullDate(it.created) }, whenText(it.created)), statusPill(it.status, it)))));
     };
     search.addEventListener('input', debounce(() => { inq.q = search.value; draw(); }, 120));
     const reload = async () => {
@@ -2212,7 +2222,7 @@
       try { await loadInquiries(); draw(); setStatus('ok', 'Up to date'); } catch (e) { toast(e.message, { bad: true }); setStatus('bad', 'Could not check'); }
     };
     draw();
-    main.replaceChildren(page('Website', 'Inquiries', 'Trip letters and enquiry forms sent from the website, newest first. Open one to reply, then mark it replied.',
+    main.replaceChildren(page('Website', 'Inquiries', 'Trip letters and enquiry forms sent from the website, newest first. Open one, reply with the itinerary, and mark it Booked when they say yes.',
       h('div.list-bar', chips, h('div.inq-tools', search, h('button.btn.sm', { type: 'button', onclick: reload }, 'Refresh'))),
       list,
       inq.more ? h('p.muted.small', 'Showing the newest 300.') : null));
@@ -2225,8 +2235,16 @@
     const back = h('a', { href: '#/inquiries' }, 'Inquiries');
     const first = (it.name || '').trim().split(/\s+/)[0] || '';
     const subject = 'Re: ' + (it.subject || (d.tour ? 'Your ' + d.tour + ' enquiry' : 'Your trip to Sri Lanka')).replace(/\s+–\s+[^–]*$/, '');
-    const mail = 'mailto:' + encodeURIComponent(it.email) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent('Dear ' + first + ',\n\n');
+    // the client trip made for this letter (one per inquiry): it holds the itinerary link that goes with the reply,
+    // and once they book it's their page under Client trips
+    const tr = trip.items && trip.items.find(t => t.inquiry === it.id);
+    const linkReady = !!(tr && tr.has_pdf && tr.active);
+    const mail = 'mailto:' + encodeURIComponent(it.email) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent('Dear ' + first + ',\n\n'
+      + (linkReady ? 'Here is the itinerary we made for you:\n' + tr.link + '\n\nYou can open it on your phone, save the PDF and share the link with everyone travelling with you.\n\n' : ''));
     const wa = waDigits(it.phone);
+    const waHref = linkReady ? tripWa(Object.assign({}, tr, { client: first || tr.client, phone: tr.phone || it.phone })) : 'https://wa.me/' + wa;
+    // sending the reply with the link in it marks the letter Itinerary sent
+    const replied = () => { if (linkReady && it.status === 'new') setStatusTo('replied'); };
 
     const setStatusTo = async s => {
       if (s === it.status) return;
@@ -2239,16 +2257,17 @@
         inq.counts[s] = (inq.counts[s] || 0) + 1;
         it.status = s;
         setInquiryBadge();
+        if (s === 'booked' || was === 'booked') return handOver(s === 'booked');
         drawStatus();
-        toast('Marked ' + (INQ_STATUS.find(x => x[0] === s) || [s, s])[1].toLowerCase());
+        toast('Marked ' + statusName(s, it).toLowerCase());
       } catch (e) { toast(e.message, { bad: true }); }
     };
     const seg = h('div.seg');
-    const drawStatus = () => seg.replaceChildren(...INQ_STATUS.map(([k, label]) => h('button' + (it.status === k ? '.on.' + k : ''),
-      { type: 'button', 'aria-pressed': it.status === k ? 'true' : 'false', onclick: () => setStatusTo(k) }, label)));
+    const drawStatus = () => seg.replaceChildren(...INQ_STATUS.map(([k]) => h('button' + (it.status === k ? '.on.' + k : ''),
+      { type: 'button', 'aria-pressed': it.status === k ? 'true' : 'false', onclick: () => setStatusTo(k) }, statusName(k, it))));
     drawStatus();
 
-    // a booked client: a page of their own under Client trips, with what this letter says already filled in
+    // their trip, with what this letter says already filled in
     const travellers = d.travellers || [d.adults && plural(+d.adults || 0, 'adult'), +d.children ? plural(+d.children, 'child', 'children') : ''].filter(Boolean).join(', ');
     const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
     const dayOf = v => { // "2027-03-12" or "12 March 2027" (the letter)
@@ -2257,18 +2276,78 @@
       const mi = m ? MON3.indexOf(m[2].slice(0, 3).toLowerCase()) : -1;
       return mi < 0 ? '' : m[3] + '-' + String(mi + 1).padStart(2, '0') + '-' + String(+m[1]).padStart(2, '0');
     };
-    const hadTrip = trip.items && trip.items.find(t => t.inquiry === it.id);
-    const makeTrip = async () => {
+    const tripFromLetter = () => {
       const from = dayOf(d.arrival_date) || dayOf(d.arrival);
       const days = parseInt((String(d.days || '').match(/\d+/) || [''])[0], 10);
+      return { inquiry: it.id, client: it.name || '', phone: it.phone || '', email: it.email || '', country: d.country || '', tour: d.tour || '',
+        from, to: from && days > 0 ? addDaysIso(from, days - 1) : '', people: travellers };
+    };
+    const keepTrip = item => {
+      if (!trip.items) trip.items = [];
+      const i = trip.items.findIndex(t => t.id === item.id);
+      if (i < 0) trip.items.unshift(item); else trip.items[i] = item;
+    };
+    const tripsError = e => (e.status === 404 ? 'The inquiry box doesn’t have client trips yet: it has to be sent to Cloudflare again.' : e.message);
+    const again = () => { if (location.hash === '#/inquiries/' + it.id) viewInquiry(id); };
+
+    // Booked: they move to Client trips (the trip holding their itinerary, or a new one with the letter's details).
+    // Taken back: they leave it again, and the trip waits here.
+    const handOver = async yes => {
+      if (!yes) { toast('Marked ' + statusName(it.status, it).toLowerCase() + '. ' + (tr ? 'Their trip is off the Client trips list.' : '')); return again(); }
+      let item = tr;
       try {
-        const r = await inqApi('POST', '/api/trips', '', {
-          inquiry: it.id, client: it.name || '', phone: it.phone || '', email: it.email || '', country: d.country || '', tour: d.tour || '',
-          from, to: from && days > 0 ? addDaysIso(from, days - 1) : '', people: travellers,
-        });
-        toast(r.existed ? 'This inquiry already has a client trip: here it is.' : 'Client trip made for ' + (it.name || 'them') + '. Check the details, then add the itinerary.');
-        location.hash = '#/trips/' + r.item.id;
-      } catch (e) { toast(e.status === 404 ? 'The inquiry box doesn’t have client trips yet: it has to be sent to Cloudflare again.' : e.message, { bad: true }); }
+        if (!item) { item = (await inqApi('POST', '/api/trips', '', tripFromLetter())).item; keepTrip(item); }
+        toast('Booked · ' + (it.name ? it.name + ' is' : 'they’re') + ' in Client trips now', { link: ['Open', '#/trips/' + item.id] });
+      } catch (e) { toast('Marked booked, but their client trip could not be made: ' + tripsError(e), { bad: true }); }
+      again();
+    };
+
+    // ---- the itinerary that goes with the reply: drop the PDF, the link is made, the reply buttons carry it
+    const itinCard = () => {
+      if (!trip.items) {
+        return h('section.card', h('div.card-head', h('h2', 'Itinerary')),
+          h('div.note', h('b', 'Client trips could not be loaded, '), 'so the itinerary can’t be added here right now. Open ', h('a', { href: '#/trips' }, 'Client trips'), ' to see why.'));
+      }
+      const bar = h('div.tr-progress', { hidden: true }, h('i'));
+      const progress = p => { bar.firstChild.style.width = Math.round(p * 100) + '%'; };
+      const upload = async (fl, text, drop) => {
+        bar.hidden = false;
+        drop.show('Uploading ' + fl.name + '…');
+        try {
+          let item;
+          if (tr) item = (await tripSend('/api/trips/pdf', '?id=' + tr.id, fl, { file: fl.name }, progress)).item;
+          else {
+            const r = await tripSend('/api/trips', '', fl, Object.assign(tripFromLetter(), { file: fl.name }), progress);
+            item = r.item; // made from another computer meanwhile: give that one the PDF
+            if (r.existed) item = (await tripSend('/api/trips/pdf', '?id=' + item.id, fl, { file: fl.name }, progress)).item;
+          }
+          keepTrip(item);
+          toast(tr && tr.has_pdf ? 'New PDF uploaded. The same link now shows it.' : 'The link is ready. Reply by email or WhatsApp: it’s in the message.');
+          again();
+        } catch (e) { bar.hidden = true; drop.show(text); toast(tripsError(e), { bad: true }); }
+      };
+      if (!tr || !tr.has_pdf) {
+        const text = 'Drop the itinerary PDF here, or click to choose it';
+        const drop = pdfDrop(text, fl => upload(fl, text, drop));
+        return h('section.card.inq-itin', h('div.card-head', h('h2', 'Itinerary'),
+          h('p.card-help', tr && tr.put_away ? 'Put away ' + whenText(tr.put_away) + ': the PDF was removed to free space. Upload one again to use the same link.'
+            : 'Make the plan in Word as usual, save it as a PDF and drop it here. You get a link for ' + (first || 'them') + ', and the reply buttons above put it in the message.')),
+        drop.box, bar);
+      }
+      const text = 'Changed the plan? Drop the new PDF here: the link stays the same, so there’s nothing new to send.';
+      const drop = pdfDrop(text, async fl => {
+        if (!await confirmBox('Replace the PDF?', '“' + fl.name + '” takes the place of “' + (tr.file_name || 'the old PDF') + '”. The link stays the same, so '
+          + (first || 'they') + ' see the new version as soon as it’s uploaded.', 'Replace')) return;
+        upload(fl, text, drop);
+      });
+      return h('section.card.inq-itin', h('div.card-head', h('h2', 'Itinerary'),
+        h('p.card-help', tripOpened(tr) + '. Link previews (like WhatsApp’s) and your own visits through “See their page” aren’t counted.')),
+      tr.active ? null : h('div.note', h('b', 'This link is switched off. '), 'Switch it on again on ', h('a', { href: '#/trips/' + tr.id }, 'their trip page'), '.'),
+      h('div.tr-link', h('input', { type: 'text', readOnly: true, value: tr.link, onfocus: e => e.target.select() }),
+        h('button.btn', { type: 'button', onclick: () => copyLink(tr.link) }, icon('copy'), 'Copy link'),
+        h('a.btn', { href: tr.link + '?team', target: '_blank', rel: 'noopener', title: 'See the page they see (your visit isn’t counted)' }, icon('ext'), 'See their page')),
+      h('p.tr-file', icon('page'), h('b', tr.file_name || 'itinerary.pdf'), ' · ' + kb(tr.size) + (tr.version > 1 ? ' · version ' + tr.version : '')),
+      drop.box, bar);
     };
 
     const facts = [
@@ -2307,11 +2386,12 @@
 
     main.replaceChildren(page(back, it.name || 'Inquiry', [d.form === 'Letter' ? 'Trip letter' : isAgent(it) ? 'Travel agent' : 'Enquiry form', fullDate(it.created)].filter(Boolean).join(' · '),
       h('div.inq-actions',
-        h('a.btn.gold', { href: mail }, icon('mail'), 'Reply by email'),
-        wa ? h('a.btn', { href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener' }, 'WhatsApp') : null,
-        hadTrip ? h('a.btn', { href: '#/trips/' + hadTrip.id }, icon('link'), 'Their client trip')
-          : h('button.btn', { type: 'button', onclick: makeTrip, title: 'They booked: a page for their trip, with the itinerary link and later a thank-you card' }, icon('link'), 'Make a client trip'),
+        h('a.btn.gold', { href: mail, onclick: replied, title: linkReady ? 'Opens your email with the itinerary link in it' : null }, icon('mail'), 'Reply by email'),
+        wa || linkReady ? h('a.btn', { href: waHref, target: '_blank', rel: 'noopener', onclick: replied,
+          title: linkReady ? 'Opens WhatsApp with the itinerary link in the message' : 'Opens WhatsApp with ' + it.phone }, icon('chat'), 'WhatsApp') : null,
+        it.status === 'booked' && tr ? h('a.btn', { href: '#/trips/' + tr.id }, icon('link'), 'Their client trip') : null,
         h('div.spacer'), seg),
+      itinCard(),
       h('div.inq-detail',
         h('section.card.inq-letter', h('div.card-head', h('h2', d.form === 'Letter' ? 'Their letter' : 'Their message')),
           h('div.inq-msg', d.message || '(no message)')),
@@ -2506,8 +2586,19 @@
     const n = now - dayNum(it.to || it.from);
     return n === 1 ? 'Ended yesterday' : n < 60 ? 'Ended ' + n + ' days ago' : 'Ended ' + plural(Math.round(n / 30.4), 'month') + ' ago';
   }
+  // Client trips lists the clients who booked. A trip made from an inquiry holds the itinerary sent with the reply,
+  // so it joins the list when the inquiry is marked Booked; one made here (no inquiry) is booked already. Trips made
+  // before FLOW_FROM came from the old "Make a client trip" button, which was only for booked clients.
+  const FLOW_FROM = '2026-12-07T06:40:00Z';
+  function tripBooked(it) {
+    if (!it.inquiry || String(it.created) < FLOW_FROM) return true;
+    if (!inq.items) return false; // not known yet
+    const q = inq.items.find(x => x.id === it.inquiry);
+    return !q || q.status === 'booked'; // gone from the newest 300 (or deleted): settled long ago
+  }
+  const bookedTrips = () => (trip.items || []).filter(tripBooked);
   const TRIP_FILTERS = [
-    ['all', 'All', () => true, null, 'No client trips yet. Click “New client trip”, or open an inquiry and click “Make a client trip”.'],
+    ['all', 'All', () => true, null, 'No client trips yet. When they say yes, mark their inquiry Booked, or click “New client trip”.'],
     ['coming', 'Coming up', it => ['coming', 'nodates'].includes(tripPhase(it)), (a, b) => (a.from || a.to || '9').localeCompare(b.from || b.to || '9'), 'No trips coming up.'],
     ['touring', 'On tour now', it => tripPhase(it) === 'touring', (a, b) => (a.to || a.from).localeCompare(b.to || b.from), 'Nobody is on tour right now.'],
     ['done', 'Finished', it => tripPhase(it) === 'done', (a, b) => (b.to || b.from).localeCompare(a.to || a.from), 'No finished trips yet.'],
@@ -2515,8 +2606,8 @@
   ];
   const tripTile = () => {
     if (!trip.items) return 'Itineraries & thank-yous';
-    const n = trip.items.filter(toThank).length;
-    return n ? n + ' to thank' : plural(trip.items.length, 'trip');
+    const all = bookedTrips(), n = all.filter(toThank).length;
+    return n ? n + ' to thank' : plural(all.length, 'trip');
   };
   const pdfPill = it => (!it.has_pdf ? h('span.inq-pill', it.put_away ? 'Put away' : 'No itinerary yet')
     : !it.active ? h('span.inq-pill', 'Itinerary link off')
@@ -2590,7 +2681,7 @@
   }
 
   async function viewTrips(id, sub) {
-    const lead = 'Every booked client in one place: their details, the itinerary link to send on WhatsApp, and after the trip a thank-you card.';
+    const lead = 'Everyone who booked, from the day they say yes to the thank-you card. They come here when their inquiry is marked Booked.';
     const blank = body => main.replaceChildren(page('Website', 'Client trips', lead, body));
     if (!inqBase()) return blank(inquiryBlocked(null));
     if (!inqAuth.token) return teamLogin();
@@ -2601,6 +2692,8 @@
       if (!trip.items || e.status !== 0) return blank(tripsBlocked(e));
       toast(e.message, { bad: true }); // offline for a moment: show what we had
     }
+    // which inquiries are booked (the list shows only theirs)
+    if (!inq.items) await loadInquiries().catch(e => { inq.error = e; });
     if (id) return sub === 'thanks' ? viewThanks(Number(id)) : viewTrip(Number(id));
 
     // ---- a new trip: the guests' details, and the itinerary PDF now or later
@@ -2652,8 +2745,8 @@
         toast(e.message, { bad: true });
       }
     });
-    const newCard = h('section.card.tr-new-card', { hidden: !(trip.form || !trip.items.length) },
-      h('div.card-head', h('h2', 'New client trip'), h('p.card-help', 'Or open the inquiry and click “Make a client trip”: their details come with it.')), form);
+    const newCard = h('section.card.tr-new-card', { hidden: !(trip.form || !bookedTrips().length) },
+      h('div.card-head', h('h2', 'New client trip'), h('p.card-help', 'For a client who didn’t write through the website. For one who did, send the itinerary from their inquiry and mark it Booked: their details come with it.')), form);
     const newBtn = h('button.btn.gold', { type: 'button', onclick: () => {
       trip.form = newCard.hidden;
       newCard.hidden = !trip.form;
@@ -2665,7 +2758,7 @@
     const chips = h('div.seg.tr-filter');
     const list = h('div.doc-list.tr-list');
     const drawChips = () => chips.replaceChildren(...TRIP_FILTERS.map(([k, label, test]) => {
-      const n = trip.items.filter(test).length;
+      const n = bookedTrips().filter(test).length;
       return h('button' + (trip.filter === k ? '.on' : '') + (k === 'thank' && n ? '.due' : ''),
         { type: 'button', 'aria-pressed': trip.filter === k ? 'true' : 'false', onclick: () => { trip.filter = k; drawChips(); draw(); } }, label, h('b', String(n)));
     }));
@@ -2684,7 +2777,7 @@
     const draw = () => {
       const [, , test, order, none] = TRIP_FILTERS.find(x => x[0] === trip.filter) || TRIP_FILTERS[0];
       const s = q.value.trim().toLowerCase();
-      const rows = trip.items.filter(it => test(it) && (!s || [it.client, it.title, it.tour, it.phone, it.email, it.country, it.people, it.created_by].join(' ').toLowerCase().includes(s)));
+      const rows = bookedTrips().filter(it => test(it) && (!s || [it.client, it.title, it.tour, it.phone, it.email, it.country, it.people, it.created_by].join(' ').toLowerCase().includes(s)));
       if (order) rows.sort(order);
       list.replaceChildren(...(rows.length ? rows.map(row) : [h('p.inq-empty', s ? 'Nothing matches that search.' : none)]));
     };
@@ -2702,7 +2795,7 @@
     main.replaceChildren(page('Website', 'Client trips', lead,
       trip.on ? null : tripsBlocked({ setup: 'kv' }),
       newCard,
-      h('div.list-bar', chips, h('div.inq-tools', trip.items.length > 6 ? q : null, newBtn)),
+      h('div.list-bar', chips, h('div.inq-tools', bookedTrips().length > 6 ? q : null, newBtn)),
       list,
       space));
     growAll(main);
@@ -4160,10 +4253,11 @@
     route();
     // the number of new inquiries, next to Inquiries in the menu (the desktop app keeps it up to date itself)
     if (desk) startWatch();
-    else if (inqBase() && inqAuth.token && !inq.items) loadInquiries().catch(e => { inq.error = e; });
-    // the client trips, for "2 to thank" on the home page
+    // (the desktop app's watch fetches them itself, straight away)
+    const inqReady = !desk && inqBase() && inqAuth.token && !inq.items ? loadInquiries().catch(e => { inq.error = e; }) : Promise.resolve();
+    // the client trips, for "2 to thank" on the home page (only the booked ones count, so the inquiries first)
     if (inqBase() && inqAuth.token && !trip.items) {
-      loadTrips().then(() => {
+      Promise.all([loadTrips(), inqReady]).then(() => {
         const t = document.querySelector('.tile-card[href="#/trips"] .tc-count');
         if (t) t.textContent = tripTile();
       }).catch(() => { /* Client trips says why when it's opened */ });
