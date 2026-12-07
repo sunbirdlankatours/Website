@@ -639,6 +639,7 @@
 
   const NAV = [
     ['#/', 'Home', 'home'],
+    ['#/dashboard', 'Dashboard', 'chart'],
     ['#/inquiries', 'Inquiries', 'mail'],
     ['#/trips', 'Client trips', 'link'],
     ['#/team', 'Team', 'user'],
@@ -674,6 +675,7 @@
     list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
     plan: 'M9 4h6v3H9zM9 5.5H6V21h12V5.5h-3M9 13.5l2 2 4-4',
     mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
+    chart: 'M4 20h16M7 20v-7M12 20V6M17 20v-10',
     link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
     chat: 'M4 20l1.3-3.9A8 8 0 1 1 8 19z',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0',
@@ -1542,6 +1544,7 @@
     const tiles = [
       ['#/inquiries', 'Inquiries', inq.counts.new ? plural(inq.counts.new, 'new letter') : 'From the website', 'Read and answer trip requests', 'mail'],
       ['#/trips', 'Client trips', tripTile(), 'Itineraries and thank-you cards', 'link'],
+      ['#/dashboard', 'Dashboard', 'Graphs', 'Letters, bookings and tours', 'chart'],
       ['#/planner', 'Planner', plan.items ? plural(planTours().filter(it => counted(it.data)).length, 'tour') + ' to make' : 'New tours to make', 'The line-up and its gaps', 'plan'],
       ['#/photos', 'Photos', plural(images().length, 'photo'), 'Upload, replace and find photos', 'photo'],
       ['#/c/tours', 'Tours', plural(n('content/tours/'), 'tour'), 'Days, photos, months and text', 'map'],
@@ -2711,6 +2714,352 @@
       return h('div.note', h('b', 'The inquiry box doesn’t have client trips yet. '), 'Its new version (with trips.js) still has to be sent to Cloudflare with ', h('code', 'npx wrangler deploy'), '.');
     }
     return inquiryBlocked(e);
+  }
+
+  // ====================================================================== dashboard (2026-12-07)
+  // Two parts. "Tours": what's on now and what's coming (it looks ahead, so no time picker). "Letters and
+  // bookings": the letters that came in during the chosen time, how far each got, which tours and countries.
+  // Every letter ever sent counts (the Worker's /api/stats: no names or messages); the trips come from Client
+  // trips. The graphs are drawn here by hand: one blue for "booked", a grey for the rest; each has a table too.
+  const dash = { stats: null, period: (() => { try { return localStorage.getItem('sbDashPeriod') || '90'; } catch (e) { return '90'; } })() };
+  const DASH_PERIODS = [['30', 'Last 30 days'], ['90', 'Last 3 months'], ['365', 'Last 12 months'], ['all', 'All time']];
+  const C_KEY = '#2773b7', C_REST = '#c8d3de';
+  const fmt = n => Number(n || 0).toLocaleString('en');
+  const pct = (a, b) => (b ? Math.round(a / b * 100) + '%' : '–');
+  const svgEl = (tag, attrs, ...kids) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in attrs || {}) if (attrs[k] != null) el.setAttribute(k, attrs[k]);
+    for (const k of kids.flat()) if (k != null) el.append(k);
+    return el;
+  };
+  const guestsOf = t => { const n = (String(t.people || '').match(/\d+/g) || []).reduce((a, x) => a + Number(x), 0); return n > 0 && n < 300 ? n : 0; };
+  const daysAgo = iso => Math.max(0, Math.floor((Date.now() - new Date(iso)) / 864e5));
+
+  // one tooltip for every graph: the number first, then what it is. The same shows on keyboard focus.
+  let dashTip = null;
+  window.addEventListener('hashchange', () => { if (dashTip) dashTip.hidden = true; });
+  function tipOn(el, lines) {
+    const show = e => {
+      if (!dashTip) { dashTip = h('div.dash-tip', { role: 'tooltip' }); document.body.append(dashTip); }
+      dashTip.replaceChildren(...lines().map(l => h('div', l[0] !== '' ? h('b', l[0]) : null, l[1] ? (l[0] !== '' ? ' ' : '') + l[1] : null)));
+      dashTip.hidden = false;
+      const r = el.getBoundingClientRect(), pointer = e && e.type === 'pointermove';
+      const x = pointer ? e.clientX : r.left + r.width / 2, y = pointer ? e.clientY : r.top;
+      const w = dashTip.offsetWidth, ht = dashTip.offsetHeight;
+      dashTip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)) + 'px';
+      dashTip.style.top = (y - ht - 14 < 8 ? y + 20 : y - ht - 14) + 'px';
+    };
+    const hide = () => { if (dashTip) dashTip.hidden = true; };
+    el.addEventListener('pointermove', show);
+    el.addEventListener('focus', show);
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('blur', hide);
+    el.setAttribute('tabindex', '0');
+    el.setAttribute('aria-label', lines().map(l => l.filter(Boolean).join(' ')).join(', '));
+  }
+
+  // clean steps for the left-hand numbers (0, 5, 10…), never more than five lines
+  function yScale(max) {
+    const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000].find(s => max / s <= 4) || 10000;
+    const top = Math.max(step, Math.ceil(max / step) * step), ticks = [];
+    for (let v = 0; v <= top; v += step) ticks.push(v);
+    return { top, ticks };
+  }
+  // a column with only its top corners rounded (the end that shows the number), square on the baseline
+  const colPath = (x, y, w, ht, r) => (r
+    ? `M${x},${y + ht}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + ht}Z`
+    : `M${x},${y}h${w}v${ht}h${-w}Z`);
+
+  // columns along time: each a stack from the baseline up (the "booked" part first), 2px of white between parts
+  function columnChart(holder, buckets, colors, o) {
+    const W = Math.max(260, holder.clientWidth || 600), H = o.height || 200, L = 36, R = 6, T = 10, B = 26;
+    const pw = W - L - R, ph = H - T - B;
+    const { top, ticks } = yScale(Math.max(1, ...buckets.map(b => b.values.reduce((a, v) => a + v, 0))));
+    const y = v => T + ph - v / top * ph;
+    const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'dash-svg', role: 'group', 'aria-label': o.label });
+    for (const t of ticks) {
+      svg.append(svgEl('line', { x1: L, x2: W - R, y1: Math.round(y(t)) + 0.5, y2: Math.round(y(t)) + 0.5, class: t ? 'grid' : 'base' }));
+      svg.append(svgEl('text', { x: L - 8, y: y(t) + 4, 'text-anchor': 'end', class: 'tick' }, fmt(t)));
+    }
+    const band = pw / buckets.length, bw = Math.max(3, Math.min(24, band * 0.62));
+    const every = Math.max(1, Math.ceil((o.labelWidth || 44) / band));
+    buckets.forEach((b, i) => {
+      const cx = L + band * i + band / 2, last = b.values.reduce((k, v, j) => (v > 0 ? j : k), -1);
+      let base = 0;
+      b.values.forEach((v, j) => {
+        if (!v) return;
+        const y0 = y(base), y1 = y(base + v), ht = Math.max(1, y0 - y1 - (base > 0 ? 2 : 0));
+        svg.append(svgEl('path', { d: colPath(cx - bw / 2, y1, bw, ht, j === last ? Math.min(4, bw / 2, ht) : 0), fill: colors[j] }));
+        base += v;
+      });
+      if ((buckets.length - 1 - i) % every === 0) svg.append(svgEl('text', { x: cx, y: H - 7, 'text-anchor': 'middle', class: 'tick' }, b.label));
+      const hit = svgEl('rect', { x: L + band * i, y: T, width: band, height: ph, class: 'hit' });
+      tipOn(hit, () => o.tip(b));
+      svg.append(hit);
+    });
+    holder.replaceChildren(svg);
+  }
+
+  // one row per name: a bar for the letters, its booked part first (blue), the figures at the end
+  function rankBars(rows, unit) {
+    const max = Math.max(1, ...rows.map(r => r.total));
+    return h('div.dash-rank', rows.map(r => {
+      const row = h('div.dr-row', h('span.dr-name', r.name),
+        h('span.dr-track', r.booked ? h('i.key', { style: { width: r.booked / max * 100 + '%' } }) : null,
+          r.total > r.booked ? h('i', { style: { width: (r.total - r.booked) / max * 100 + '%' } }) : null),
+        h('span.dr-num', fmt(r.total), h('small', r.booked ? ' · ' + fmt(r.booked) + ' booked' : '')));
+      tipOn(row, () => [[fmt(r.total), r.total === 1 ? unit : unit + 's'], [fmt(r.booked), 'booked'], ['', r.name]]);
+      return row;
+    }));
+  }
+
+  // a graph in a card, with a Table button that shows the same numbers as a table
+  function dashCard(title, help, body, table, draw) {
+    const holder = h('div.dash-body', body);
+    const tableBox = h('div.dash-table-box', { hidden: true });
+    const btn = h('button.btn.sm.dash-tbl', { type: 'button', 'aria-pressed': 'false', onclick: () => {
+      const on = tableBox.hidden;
+      tableBox.hidden = !on;
+      holder.hidden = on;
+      btn.setAttribute('aria-pressed', String(on));
+      btn.textContent = on ? 'Graph' : 'Table';
+      if (on && !tableBox.firstChild) {
+        const [head, rows] = table();
+        tableBox.append(h('table.dash-table', h('thead', h('tr', head.map(x => h('th', x)))),
+          h('tbody', rows.map(r => h('tr', r.map(x => h('td', x)))))));
+      }
+    } }, 'Table');
+    const card = h('section.card.dash-card', h('div.card-head.dash-head', h('div', h('h2', title), help ? h('p.card-help', help) : null), table ? btn : null), holder, tableBox);
+    card.draw = draw ? () => { if (!holder.hidden) draw(holder); } : null;
+    return card;
+  }
+  const legend = items => h('div.dash-legend', items.map(([c, t]) => h('span', h('i', { style: { background: c } }), t)));
+
+  async function loadStats() {
+    dash.stats = (await inqApi('GET', '/api/stats')).items || [];
+  }
+
+  async function viewDashboard() {
+    const blank = body => main.replaceChildren(page('Website', 'Dashboard', null, body));
+    if (!inqBase()) return blank(inquiryBlocked(null));
+    if (!inqAuth.token) return teamLogin();
+    if (!dash.stats || !trip.items) loading('Counting the letters and tours…');
+    try { await Promise.all([loadStats(), loadTrips()]); } catch (e) {
+      if (e.status === 401) return;
+      if (e.status === 404) return blank(h('div.note', h('b', 'The inquiry box doesn’t count for the dashboard yet. '), 'Its new version still has to be sent to Cloudflare with ', h('code', 'npx wrangler deploy'), '.'));
+      if (!dash.stats || !trip.items) return blank(inquiryBlocked(e));
+      toast(e.message, { bad: true }); // offline for a moment: show what we had
+    }
+    if (location.hash.replace(/^#\/?/, '') !== 'dashboard') return; // they went elsewhere meanwhile
+    drawDashboard();
+  }
+
+  function drawDashboard() {
+    const now = new Date(), today = isoDay(now), todayN = dayNum(today);
+    const statusOf = new Map(dash.stats.map(s => [s.id, s.status]));
+    // booked trips: the same rule as Client trips (tripBooked), with every letter known here
+    const booked = trip.items.filter(t => !t.inquiry || String(t.created) < FLOW_FROM || (statusOf.get(t.inquiry) || 'booked') === 'booked');
+    const cards = [];
+
+    // ---------------------------------------------------------------- tours: now and next
+    const touring = booked.filter(t => tripPhase(t) === 'touring');
+    const soon = booked.filter(t => tripPhase(t) === 'coming' && dayNum(t.from || t.to) - todayN <= 30);
+    const thank = booked.filter(toThank).sort((a, b) => (a.to || a.from).localeCompare(b.to || b.from));
+    // an itinerary sent at least 3 days ago that nobody has opened (booked or not: that's when a nudge matters)
+    const unopened = trip.items.filter(t => t.has_pdf && t.active && !t.opens && tripPhase(t) !== 'done'
+      && statusOf.get(t.inquiry) !== 'closed' && daysAgo(t.version > 1 ? t.updated : t.created) >= 3)
+      .sort((a, b) => String(a.version > 1 ? a.updated : a.created).localeCompare(String(b.version > 1 ? b.updated : b.created)));
+    const guests = list => list.reduce((a, t) => a + guestsOf(t), 0);
+    // (a tile with a list below scrolls to it: the address stays, so Back still leaves the dashboard)
+    const toList = e => { e.preventDefault(); const el = document.getElementById('dash-follow'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const tile = (label, value, sub, list) => h(list ? 'a.dash-stat' : 'div.dash-stat', list ? { href: '#/dashboard', onclick: toList } : null,
+      h('span.ds-label', label), h('b.ds-value', fmt(value)), h('span.ds-sub', sub));
+    const tourTiles = h('div.dash-stats',
+      tile('On tour now', touring.length, touring.length ? plural(guests(touring), 'guest') : 'Nobody today'),
+      tile('Starting in the next 30 days', soon.length, soon.length ? plural(guests(soon), 'guest') : 'None yet'),
+      tile('To thank', thank.length, thank.length ? 'Trip over, no card yet' : 'Everyone thanked', thank.length > 0),
+      tile('Itinerary not opened', unopened.length, unopened.length ? 'Sent 3 or more days ago' : 'All opened', unopened.length > 0));
+
+    // the next three months as a timeline: one row per trip, today marked
+    const from = addDaysIso(today, -7), span = 98, start = dayNum(from), end = start + span;
+    const at = d => (d - start) / span * 100 + '%';
+    const inView = booked.filter(t => (t.from || t.to) && dayNum(t.from || t.to) < end && dayNum(t.to || t.from) >= start)
+      .sort((a, b) => (a.from || a.to).localeCompare(b.from || b.to));
+    const shown = inView.slice(0, 40);
+    const months = [];
+    for (let m = new Date(now.getFullYear(), now.getMonth(), 1); dayNum(isoDay(m)) < end; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+      const d = dayNum(isoDay(m));
+      if (d > start) months.push(h('span.tl-month', { style: { left: at(d) } }, m.toLocaleDateString('en-GB', { month: 'short' })));
+    }
+    const todayLine = () => h('i.tl-today', { style: { left: at(todayN) } });
+    const timeline = shown.length ? h('div.dash-tl',
+      h('div.tl-row.tl-head', h('span.tl-name'), h('div.tl-track', months)),
+      shown.map(t => {
+        const a = Math.max(start, dayNum(t.from || t.to)), b = Math.min(end, dayNum(t.to || t.from) + 1), ph = tripPhase(t);
+        const bar = h('a.tl-bar' + (ph === 'done' ? '.past' : ''), { href: '#/trips/' + t.id,
+          style: { left: at(a), width: Math.max(0.9, (b - a) / span * 100) + '%' } });
+        tipOn(bar, () => [['', tripName(t)], ['', tripDates(t)], ['', phaseText(t)], guestsOf(t) ? [fmt(guestsOf(t)), 'guests'] : null].filter(Boolean));
+        return h('div.tl-row', h('a.tl-name', { href: '#/trips/' + t.id }, h('b', tripName(t)),
+          ph === 'touring' ? h('span.inq-pill.booked', 'On tour') : null, t.tour ? h('small', t.tour) : null),
+        h('div.tl-track', todayLine(), bar));
+      }),
+      inView.length > shown.length ? h('p.card-help', '+ ' + plural(inView.length - shown.length, 'more trip') + ' in ', h('a', { href: '#/trips' }, 'Client trips'), '.') : null)
+      : h('p.dash-empty', 'No booked trips in the next three months yet.');
+    cards.push(dashCard('The next three months', 'Every booked trip from last week to three months ahead. The gold line is today; click a trip to open it.', timeline,
+      () => [['Guests', 'Tour', 'Dates', 'Where it is'], inView.map(t => [tripName(t), t.tour || '', tripDates(t), phaseText(t)])]));
+
+    // tours starting each month, the coming twelve
+    const monthsAhead = [];
+    for (let i = 0; i < 12; i++) {
+      const m = new Date(now.getFullYear(), now.getMonth() + i, 1), key = isoDay(m).slice(0, 7);
+      const list = booked.filter(t => (t.from || t.to || '').slice(0, 7) === key);
+      monthsAhead.push({ label: m.toLocaleDateString('en-GB', { month: 'short' }), long: m.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }),
+        values: [list.length], guests: guests(list), unknown: list.filter(t => !guestsOf(t)).length });
+    }
+    const aheadTip = b => [[fmt(b.values[0]), b.values[0] === 1 ? 'tour starts' : 'tours start'],
+      [fmt(b.guests), 'guests' + (b.unknown ? ' (' + b.unknown + ' without a number)' : '')], ['', b.long]];
+    cards.push(dashCard('Tours starting each month', 'The next twelve months, so busy and quiet months show early. Point at a month for its guests.',
+      h('div.dash-chart'),
+      () => [['Month', 'Tours', 'Guests'], monthsAhead.map(b => [b.long, fmt(b.values[0]), fmt(b.guests)])],
+      el => columnChart(el, monthsAhead, [C_KEY], { label: 'Tours starting each month', tip: aheadTip })));
+
+    // the follow-ups: itineraries nobody opened, and guests to thank
+    const followRow = (href, name, what) => h('a.dash-follow-row', { href }, h('b', name), h('span', what));
+    cards.push(h('section.card.dash-card#dash-follow', h('div.dash-follow',
+      h('div', h('h2', 'Itinerary not opened'), h('p.card-help', 'Sent 3 or more days ago and not opened yet: check the message reached them.'),
+        unopened.length ? unopened.slice(0, 12).map(t => followRow(t.inquiry ? '#/inquiries/' + t.inquiry : '#/trips/' + t.id, tripName(t),
+          'Sent ' + plural(daysAgo(t.version > 1 ? t.updated : t.created), 'day') + ' ago')) : h('p.dash-empty', 'Every itinerary sent has been opened.')),
+      h('div', h('h2', 'To thank'), h('p.card-help', 'Their trip is over and they haven’t had a thank-you card yet.'),
+        thank.length ? thank.slice(0, 12).map(t => followRow('#/trips/' + t.id, tripName(t), phaseText(t))) : h('p.dash-empty', 'Everyone has been thanked.')))));
+
+    // ---------------------------------------------------------------- letters and bookings, in the chosen time
+    const p = dash.period;
+    const letters = dash.stats.filter(s => s.form !== 'Agent form'); // travel agents write for business, not a trip
+    const first = letters.length ? new Date(letters.reduce((m, s) => (s.created < m ? s.created : m), letters[0].created)) : now; // the oldest letter
+    const days = p === 'all' ? Math.max(1, Math.ceil((now - first) / 864e5) + 1) : Number(p);
+    const fromMs = p === 'all' ? new Date(first.getFullYear(), first.getMonth(), 1).getTime() : now - days * 864e5;
+    const inRange = (s, a, b) => { const t = new Date(s.created).getTime(); return t >= a && t < b; };
+    const L = letters.filter(s => inRange(s, fromMs, now.getTime() + 1));
+    const prev = p === 'all' ? null : letters.filter(s => inRange(s, fromMs - days * 864e5, fromMs));
+    const sum = list => {
+      const sent = list.filter(s => s.status === 'replied' || s.status === 'booked').length;
+      const bk = list.filter(s => s.status === 'booked');
+      const waits = bk.filter(s => s.booked).map(s => Math.max(0, (new Date(s.booked) - new Date(s.created)) / 864e5)).sort((a, b) => a - b);
+      const median = waits.length ? Math.round(waits[Math.floor((waits.length - 1) / 2)] + (waits.length % 2 ? 0 : (waits[waits.length / 2] - waits[Math.floor((waits.length - 1) / 2)]) / 2)) : null;
+      return { n: list.length, sent, booked: bk.length, rate: list.length ? bk.length / list.length : 0, wait: median };
+    };
+    const S = sum(L), P = prev ? sum(prev) : null;
+    const before = { 30: 'the 30 days before', 90: 'the 3 months before', 365: 'the 12 months before' }[p];
+    const delta = (a, b, lowerIsBetter, asPct) => {
+      if (!P || b == null || a == null) return null;
+      const d = asPct ? Math.round((a - b) * 100) : a - b;
+      if (!d) return h('span.ds-delta', 'Same as ' + before);
+      const good = lowerIsBetter ? d < 0 : d > 0;
+      return h('span.ds-delta.' + (good ? 'up' : 'down'), (d > 0 ? '↑ ' : '↓ ') + Math.abs(d) + (asPct ? ' points' : '') + ' vs ' + before);
+    };
+    const stat = (label, value, sub, dl) => h('div.dash-stat', h('span.ds-label', label), h('b.ds-value', value), sub ? h('span.ds-sub', sub) : null, dl);
+    const letterTiles = h('div.dash-stats',
+      stat('Letters', fmt(S.n), null, delta(S.n, P && P.n)),
+      stat('Itinerary sent', fmt(S.sent), pct(S.sent, S.n) + ' of the letters', delta(S.sent, P && P.sent)),
+      stat('Booked', fmt(S.booked), pct(S.booked, S.n) + ' of the letters', delta(S.booked, P && P.booked)),
+      stat('Days to book', S.wait == null ? '–' : fmt(S.wait), S.wait == null ? 'No bookings yet' : 'Usual wait from letter to booking', delta(S.wait, P && P.wait, true)));
+
+    // the way a letter goes: how many got an itinerary, how many booked
+    const steps = [['Letters', S.n], ['Itinerary sent', S.sent], ['Booked', S.booked]];
+    const funnel = h('div.dash-funnel', steps.map(([name, n]) => {
+      const row = h('div.df-row', h('span.df-name', name), h('span.df-track', h('i', { style: { width: (S.n ? n / S.n * 100 : 0) + '%' } })),
+        h('span.df-num', fmt(n), h('small', ' · ' + pct(n, S.n))));
+      tipOn(row, () => [[fmt(n), name.toLowerCase()], [pct(n, S.n), 'of the letters']]);
+      return row;
+    }));
+
+    // letters over time: days, weeks or months, the booked ones in blue
+    const buckets = [];
+    const unit = p === '30' ? 'day' : p === '90' ? 'week' : 'month';
+    if (unit === 'day') {
+      for (let i = days - 1; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); buckets.push({ a: d, b: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1) }); }
+    } else if (unit === 'week') {
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+      for (let i = 12; i >= 0; i--) { const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - 7 * i); buckets.push({ a: d, b: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7) }); }
+    } else {
+      const n = p === 'all' ? (now.getFullYear() - first.getFullYear()) * 12 + now.getMonth() - first.getMonth() + 1 : 12;
+      for (let i = n - 1; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); buckets.push({ a: d, b: new Date(d.getFullYear(), d.getMonth() + 1, 1) }); }
+    }
+    const dm = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    for (const b of buckets) {
+      const list = letters.filter(s => inRange(s, b.a.getTime(), b.b.getTime()));
+      const bk = list.filter(s => s.status === 'booked').length;
+      b.values = [bk, list.length - bk];
+      b.label = unit === 'month' ? b.a.toLocaleDateString('en-GB', buckets.length > 12 ? { month: 'short', year: '2-digit' } : { month: 'short' }) : dm(b.a);
+      b.long = unit === 'day' ? b.a.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+        : unit === 'week' ? 'Week of ' + dm(b.a) : b.a.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    }
+    const timeTip = b => [[fmt(b.values[0] + b.values[1]), b.values[0] + b.values[1] === 1 ? 'letter' : 'letters'], [fmt(b.values[0]), 'booked'], ['', b.long]];
+
+    // which tours, and where from: the top eight, the rest together
+    const ranked = (key, otherName) => {
+      const g = new Map();
+      for (const s of L) {
+        const name = key(s);
+        if (!name) continue;
+        const k = name.toLowerCase();
+        const o = g.get(k) || { name, total: 0, booked: 0 };
+        o.total++;
+        if (s.status === 'booked') o.booked++;
+        g.set(k, o);
+      }
+      const all = [...g.values()].sort((a, b) => b.total - a.total || b.booked - a.booked || a.name.localeCompare(b.name));
+      const top = all.slice(0, 8), rest = all.slice(8);
+      if (rest.length) top.push({ name: otherName + ' (' + rest.length + ')', total: rest.reduce((a, r) => a + r.total, 0), booked: rest.reduce((a, r) => a + r.booked, 0) });
+      return { rows: top, all };
+    };
+    const tours = ranked(s => String(s.tour || '').trim(), 'Other tours');
+    const noTour = L.filter(s => !String(s.tour || '').trim()).length;
+    const countries = ranked(s => String(s.country || '').trim() || (s.from ? countryName(s.from) : ''), 'Other countries');
+    const keyLegend = legend([[C_KEY, 'Booked'], [C_REST, 'Not booked (yet)']]);
+    const rankTable = (first) => [[first, 'Letters', 'Booked'], r => r.all.map(x => [x.name, fmt(x.total), fmt(x.booked)])];
+
+    const filterRow = h('div.dash-filter', { role: 'group', 'aria-label': 'Time' },
+      DASH_PERIODS.map(([k, t]) => h('button.chip' + (k === p ? '.on' : ''), { type: 'button', 'aria-pressed': String(k === p),
+        onclick: () => { dash.period = k; try { localStorage.setItem('sbDashPeriod', k); } catch (e) { /* fine */ } const y = window.scrollY; drawDashboard(); window.scrollTo(0, y); } }, t)));
+
+    const letterCards = [
+      dashCard('Letters', 'Each ' + unit + ', with the ones that booked in blue.', [keyLegend, h('div.dash-chart')],
+        () => [[unit[0].toUpperCase() + unit.slice(1), 'Letters', 'Booked'], buckets.map(b => [b.long, fmt(b.values[0] + b.values[1]), fmt(b.values[0])])],
+        el => columnChart(el.querySelector('.dash-chart'), buckets, [C_KEY, C_REST], { label: 'Letters each ' + unit, tip: timeTip, labelWidth: unit === 'month' ? 36 : 48 })),
+      dashCard('From letter to booking', 'Of the letters that came in, how many got an itinerary and how many booked. Letters from the last weeks may still book.', funnel,
+        () => [['Step', 'Letters', 'Of all'], steps.map(([name, n]) => [name, fmt(n), pct(n, S.n)])]),
+      dashCard('Which tours', 'The tours they wrote about' + (noTour ? ' (' + plural(noTour, 'letter') + ' didn’t name one)' : '') + '.',
+        tours.rows.length ? [keyLegend.cloneNode(true), rankBars(tours.rows, 'letter')] : h('p.dash-empty', 'No letters named a tour in this time.'),
+        () => { const [hd, f] = rankTable('Tour'); return [hd, f(tours)]; }),
+      dashCard('Where they come from', 'The country in their letter.',
+        countries.rows.length ? [keyLegend.cloneNode(true), rankBars(countries.rows, 'letter')] : h('p.dash-empty', 'No letters in this time.'),
+        () => { const [hd, f] = rankTable('Country'); return [hd, f(countries)]; }),
+    ];
+    letterCards[0].classList.add('dash-wide');
+    letterCards[1].classList.add('dash-wide');
+
+    const refresh = h('button.btn.sm', { type: 'button', onclick: async () => {
+      root.classList.add('dash-busy');
+      try { await Promise.all([loadStats(), loadTrips()]); drawDashboard(); } catch (e) { toast(e.message, { bad: true }); root.classList.remove('dash-busy'); }
+    } }, 'Refresh');
+    const root = page('Website', 'Dashboard', 'How the letters, bookings and tours are going. Updated when you open it.',
+      h('div.dash-section-head', h('h2', 'Tours'), refresh),
+      tourTiles, cards,
+      h('div.dash-section-head', h('h2', 'Letters and bookings'), h('p.card-help', 'Travel agents’ letters aren’t counted here.')),
+      filterRow, letterTiles, h('div.dash-grid', letterCards));
+    root.classList.add('dash');
+    main.replaceChildren(root);
+    const drawn = [...cards, ...letterCards].filter(c => c.draw);
+    const drawAll = () => drawn.forEach(c => c.draw());
+    drawAll();
+    // the graphs are drawn to the width they have: again when it changes (a turned phone, a wider window)
+    let w = root.clientWidth;
+    const ro = new ResizeObserver(debounce(() => {
+      if (!root.isConnected) return ro.disconnect();
+      if (root.clientWidth !== w) { w = root.clientWidth; drawAll(); }
+    }, 150));
+    ro.observe(root);
   }
 
   async function viewTrips(id, sub) {
@@ -4180,7 +4529,7 @@
     window.scrollTo(0, 0);
     const [a, b, c] = parts;
     // editing the website isn't connected yet (no GitHub key in Cloudflare): Inquiries, Team, Planner and Client trips still work
-    if (S.siteError && !['inquiries', 'team', 'planner', 'trips'].includes(a)) {
+    if (S.siteError && !['inquiries', 'team', 'planner', 'trips', 'dashboard'].includes(a)) {
       return main.replaceChildren(page('Website', 'Editing the website isn’t connected yet', null,
         h('div.note', S.siteError, ' Until then, Inquiries and Team work as usual.'),
         h('p', h('a.btn', { href: '#/inquiries' }, icon('mail'), 'Inquiries'), ' ', h('a.btn', { href: '#/team' }, icon('user'), 'Team'))));
@@ -4190,6 +4539,7 @@
     if (a === 'inquiries') return viewInquiries(b).catch(showError);
     if (a === 'team') return viewTeam().catch(showError);
     if (a === 'trips') return viewTrips(b, c).catch(showError);
+    if (a === 'dashboard') return viewDashboard().catch(showError);
     if (a === 'planner') return viewPlanner(b, c).catch(showError);
     if (a === 'c' && c) return viewDoc(b, c).catch(showError);
     if (a === 'c') return viewCollection(b).catch(showError);

@@ -12,7 +12,8 @@
      GET    /api/me                 who is signed in
      POST   /api/logout             ends this sign-in
      GET    /api/inquiries          the newest 300 letters (?before=<id> for older ones)
-     PATCH  /api/inquiries          {id, status?, note?}
+     PATCH  /api/inquiries          {id, status?, note?}     (marking it booked notes the day: "booked")
+     GET    /api/stats              every letter for the dashboard, without names, contacts or messages
      DELETE /api/inquiries?id=N
      GET    /api/team               everyone on the team
      POST   /api/team               {name, email, password}         adds someone
@@ -147,9 +148,23 @@ function ready(db) {
       )`),
       ...chat.tables(db),
       ...trips.tables(db),
-    ]).then(() => trips.upgrade(db)).catch(e => { tablesReady = null; throw e; });
+    ]).then(() => trips.upgrade(db)).then(() => upgradeLetters(db)).catch(e => { tablesReady = null; throw e; });
   }
   return tablesReady;
+}
+
+// Added 2026-12-07 for the dashboard: "booked" = when the letter was marked Booked. D1 can't "ADD COLUMN IF NOT
+// EXISTS", so it's added the first time; the letters booked before that get the time they were last changed.
+async function upgradeLetters(db) {
+  const have = new Set(((await db.prepare("PRAGMA table_info(inquiries)").all()).results || []).map(c => c.name));
+  if (have.has("booked")) return;
+  try {
+    await db.prepare("ALTER TABLE inquiries ADD COLUMN booked TEXT NOT NULL DEFAULT ''").run();
+  } catch (e) {
+    if (/duplicate column/i.test(String(e && e.message))) return; // two first visits at once: the other one did it
+    throw e;
+  }
+  await db.prepare("UPDATE inquiries SET booked = CASE WHEN updated != '' THEN updated ELSE created END WHERE status = 'booked'").run();
 }
 
 // ------------------------------------------------------------------ the door
@@ -223,6 +238,9 @@ async function handle(request, env, ctx) {
       if (m === "GET") return await listLetters(c);
       if (m === "PATCH") return await changeLetter(c, me);
       if (m === "DELETE") return await deleteLetter(c);
+    } else if (path === "/api/stats") { // the dashboard's numbers
+      await signedIn(c);
+      if (m === "GET") return await letterStats(c);
     } else if (path === "/api/login") {
       if (m === "POST") return await login(c);
     } else if (path === "/api/setup") {
@@ -476,12 +494,28 @@ async function changeLetter(c, me) {
   if (!id) stop(400, "Which inquiry?");
   if (b.status != null && !STATUSES.includes(b.status)) stop(400, "Unknown status.");
   if (b.status == null && b.note == null) stop(400, "Nothing to change.");
+  // "booked" keeps the day it was first marked Booked; leaving Booked clears it (in SET, "status" is the old one)
   const r = await db.prepare(
-    "UPDATE inquiries SET status = COALESCE(?, status), note = COALESCE(?, note), updated = ?, updated_by = ? WHERE id = ?"
+    `UPDATE inquiries SET status = COALESCE(?1, status),
+      booked = CASE WHEN ?1 IS NULL THEN booked WHEN ?1 = 'booked' THEN (CASE WHEN status = 'booked' AND booked != '' THEN booked ELSE ?3 END) ELSE '' END,
+      note = COALESCE(?2, note), updated = ?3, updated_by = ?4 WHERE id = ?5`
   ).bind(b.status == null ? null : b.status, b.note == null ? null : String(b.note).slice(0, 4000), iso(), me.name || me.email, id).run();
   if (!r.meta || !r.meta.changes) stop(404, "That inquiry is not there any more.");
   if (b.status != null) chat.ringLater(c, { kind: "inquiries" }); // the phones' "new inquiries" badge changes
   return json({ ok: true });
+}
+
+// The dashboard counts every letter ever sent, so it gets them all here, but only what it counts: when, how far it
+// got, the country, the tour and the kind of form. No names, contacts or messages.
+async function letterStats({ db }) {
+  const rows = (await db.prepare(
+    `SELECT id, created, status, booked, country, tour, sent_from,
+      CASE WHEN json_valid(data) THEN json_extract(data, '$.form') END AS form FROM inquiries ORDER BY id LIMIT 100000`
+  ).all()).results || [];
+  return json({ items: rows.map(r => ({
+    id: r.id, created: r.created, status: r.status, booked: r.booked || "", country: r.country, tour: r.tour,
+    from: r.sent_from, form: r.form || "",
+  })) });
 }
 
 async function deleteLetter(c) {
