@@ -878,6 +878,153 @@ body:has(.cb) .th-down { margin-right: 64px; }   /* clear of the chat button in 
   .day:last-child::before { height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { .dbd-cap, .dbd-count, .day-plus::before, .day-plus::after { transition: none; } }
+
+/* ---------- tour pages: "your dates, your days" (build.py your_dates, site.js). A white card above the days: the day
+   they land (a pill like the letter's date: on computers it opens our calendar card, on phones the phone's own
+   wheels, the date field stretched unseen over the pill) and the days they stay (− 7 days +). With a date: the stay
+   as a row of day circles in the weather's colours (the tour strips' gold, sand and blue; their own days as dashed
+   rings), a line on the weather, a note when the stay isn't the tour's length, and "Send us these dates". Each day
+   of the itinerary then gets its date (light blue, like every picked answer), its usual weather and what's on. */
+.dbd-when { width: 100%; max-width: 34rem; padding: 18px 20px 20px; border: 1px solid #dfeaf0; border-radius: 20px; background: #fff;
+  box-shadow: 0 18px 40px rgba(17, 45, 60, .06); }
+.dbd-when-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.dbd-dt { position: relative; display: inline-flex; align-items: center; min-height: 46px; padding: 0 20px 0 46px; border: 1px solid #bfe3f4;
+  border-radius: 999px; background: #eef7fc no-repeat 16px 50% / 18px 18px
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f74ba' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='5' width='17' height='15.5' rx='3'/%3E%3Cpath d='M3.5 10h17M8 3v4M16 3v4'/%3E%3C/svg%3E");
+  color: var(--brand-blue); font: 600 .95rem/1 var(--title); cursor: pointer; transition: border-color .25s, background-color .25s, box-shadow .25s; }
+.dbd-dt:hover { border-color: var(--brand-sky); }
+.dbd-dt:focus-within { border-color: var(--brand-sky); box-shadow: 0 0 0 3px rgba(41, 171, 226, .2); }
+.dbd-when.dated .dbd-dt { border-color: var(--brand-sky); color: #1f3a4a; }
+.dbd-dt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0;
+  -webkit-appearance: none; appearance: none; background: none; font-size: 16px; cursor: pointer; }
+.dbd-dt input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+@media not all and (pointer: coarse) { .dbd-dt input::-webkit-calendar-picker-indicator { display: none; } }
+.dbd-len { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid #d5e2ea; border-radius: 999px; background: #fff; }
+.dbd-pm { display: grid; place-items: center; width: 38px; height: 38px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #f1f6f9;
+  color: #1f3a4a; font: 400 1.25rem/1 var(--body); cursor: pointer; transition: background .2s, color .2s; }
+.dbd-pm:hover { background: var(--brand-sky); color: #fff; }
+.dbd-pm:focus-visible { outline: 2px solid var(--brand-sky); outline-offset: 2px; }
+.dbd-pm:disabled { background: none; color: #c3d2da; cursor: default; }
+.dbd-len-n { min-width: 4.8em; text-align: center; color: #1f3a4a; font: 600 .95rem/1 var(--title); }
+.dbd-when .dbd-when-hint { margin: 12px 2px 0; color: #5b7383; font: 400 .86rem/1.45 var(--body); }
+.dbd-stay { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e6eef2; animation: dbd-in .45s cubic-bezier(.2, .7, .2, 1); }
+.dbd-when .dbd-stay-say { margin: 0 0 12px; color: #4a6170; font: 400 .95rem/1.45 var(--body); }
+.dbd-stay-say b { color: #1f3a4a; font-weight: 600; }
+/* the stay, a circle a day: weekday above, date inside, month under the first day and each 1st */
+.dbd-stay-row { display: flex; padding-bottom: 16px; }
+.dbd-c { position: relative; display: flex; flex: 0 0 var(--cw, 36px); flex-direction: column; align-items: center; gap: 4px; color: #1f3a4a; text-decoration: none; }
+.dbd-c i { height: 12px; color: #8aa3b2; font: 600 .62rem/12px var(--body); font-style: normal; }
+.dbd-c b { display: grid; place-items: center; width: min(32px, calc(var(--cw, 36px) - 4px)); aspect-ratio: 1; border-radius: 50%; background: #e5edf1;
+  font: 600 .76rem/1 var(--title); transition: transform .2s, box-shadow .2s; }
+.dbd-c:hover b { transform: translateY(-2px); box-shadow: 0 6px 12px rgba(17, 45, 60, .14); }
+.dbd-c.G b { background: #f2c75c; }
+.dbd-c.M b { background: #ddd5c2; }
+.dbd-c.R b { background: #9dbedd; }
+.dbd-c.own b { border: 1.5px dashed #8fc6dd; background: #fff; color: #6b8291; }
+.dbd-c em { position: absolute; left: 50%; top: 100%; margin-top: 3px; transform: translateX(-50%); color: #8aa3b2; white-space: nowrap;
+  font: 600 .6rem/1 var(--body); font-style: normal; letter-spacing: .14em; text-transform: uppercase; }
+.dbd-c em.on { color: var(--brand-blue); }
+.dbd-stay-row.tight .dbd-c { justify-content: flex-end; }
+.dbd-stay-row.tight .dbd-c b { width: max(5px, calc(var(--cw, 36px) - 4px)); }
+.dbd-stay-row.tight .dbd-c em { left: 0; transform: none; }
+.dbd-when .dbd-stay-wx { margin: 12px 0 0; color: #1f3a4a; font: 600 .92rem/1.45 var(--title); }
+.dbd-stay-wx a { display: block; margin-top: 3px; color: #6b8291; font: 400 .78rem/1.45 var(--body); text-decoration: underline;
+  text-decoration-color: rgba(31, 116, 186, .3); text-underline-offset: 3px; }
+.dbd-stay-wx a:hover { color: var(--brand-blue); }
+.dbd-when .dbd-stay-fit { margin: 14px 0 0; padding: 10px 14px; border-radius: 12px; background: #fdf8ec; color: #4a6170; font: 400 .88rem/1.5 var(--body); }
+.dbd-fit { color: var(--brand-blue); font-weight: 600; text-decoration: underline; text-decoration-color: rgba(31, 116, 186, .35); text-underline-offset: 3px; }
+.dbd-when .dbd-stay-go { margin: 16px 0 0; }
+/* a day of the itinerary, dated */
+.day-date { padding: 0 9px; border-radius: 999px; background: #e2f2fa; color: var(--brand-blue); font: 700 .7rem/20px var(--title); letter-spacing: .12em;
+  text-transform: uppercase; white-space: nowrap; animation: dbd-in .4s ease; }
+.day-wx { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px 0 7px; border-radius: 999px; font: 600 .76rem/20px var(--title);
+  white-space: nowrap; animation: dbd-in .4s ease; }
+.day-wx svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.day-wx.G { background: #fbefc9; color: #7a5a06; }
+.day-wx.M { background: #efebe1; color: #5f5640; }
+.day-wx.R { background: #e1ecf6; color: #2d5f8c; }
+.day-wx.none { display: none; }
+.day-wx.gone { padding: 0; color: #6b8291; }
+.day-ons { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; animation: dbd-in .4s ease; }
+.day-on { display: flex; align-items: baseline; gap: 9px; max-width: 40rem; color: #4a6170; font: 400 .9rem/1.45 var(--body); }
+.day-on i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f2c75c; transform: translateY(-1px); }
+.day-on:is(.S, .O) i { background: #fff; box-shadow: inset 0 0 0 2px #c4b48a; }
+.day-on.D i { background: #fff6cc; box-shadow: 0 0 0 2px #f2c75c; }   /* a full moon */
+.day-on b { color: #1f3a4a; font-weight: 600; }
+.day.past > summary { opacity: .45; }
+.day.past .day-stop { border-style: dashed; }
+/* the days past the tour's own: theirs, to plan by hand */
+.day-free { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--dbd-gap); padding: 30px 0;
+  animation: dbd-in .45s ease; }
+.day-free::before { content: ""; position: absolute; left: 7px; top: 0; height: 40px; border-left: 2px dotted #a9d3e4; }
+.day-free .day-stop { border-style: dashed; }
+.day-free .day-title { margin: 10px 0 0; }
+.day-free-t { max-width: 36rem; margin: 10px 0 0; color: #4a6170; line-height: 1.6; }
+/* the travel guide's "your dates" (build.py guide_dates, after the monsoon dial): the same card, wider. The four
+   weather regions day by day (the sunniest first, "your sunny side" softly lit), what's on, and our tours for the
+   dates, each a card with its days as beads (theirs dashed) */
+.yd-guide .dbd-when { max-width: 62rem; margin: 0 auto; padding: clamp(18px, 3vw, 32px); }
+.yd-guide .dbd-stay-say { font-size: 1rem; }
+.yd-regs { display: grid; }
+.yd-reg { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); column-gap: 24px; align-items: center; padding: 14px 0;
+  border-top: 1px solid #eef2f4; }
+.yd-reg:first-child { border-top: 0; }
+.yd-reg.best { margin: 0 -14px; padding: 14px; border-top-color: transparent; border-radius: 14px; background: #fffaf0; }
+.yd-reg.best + .yd-reg { border-top-color: transparent; }
+.yd-reg-n { grid-row: span 2; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin: 0; }
+.yd-reg-n b { color: #1f3a4a; font: 600 1rem/1.3 var(--title); }
+.yd-reg-n span { color: #6b8291; font: 400 .82rem/1.35 var(--body); }
+.yd-reg-n em { margin-top: 4px; padding: 2px 10px; border-radius: 999px; background: #f2c75c; color: #4a3a05; font: 700 .66rem/1.5 var(--title);
+  font-style: normal; letter-spacing: .14em; text-transform: uppercase; }
+.yd-reg:not(:first-child) .dbd-stay-row { padding-bottom: 0; }
+.yd-guide .yd-reg-s { margin: 6px 0 0; color: #4a6170; font: 600 .84rem/1.3 var(--title); }
+.yd-guide .yd-note { margin: 8px 0 0; }
+.yd-note a { color: #6b8291; font: 400 .78rem/1.45 var(--body); text-decoration: underline; text-decoration-color: rgba(31, 116, 186, .3); text-underline-offset: 3px; }
+.yd-note a:hover { color: var(--brand-blue); }
+.yd-guide .yd-k { margin: 0 0 6px; color: var(--brand-blue); font: 700 .74rem/1.3 var(--title); letter-spacing: .22em; text-transform: uppercase; }
+.yd-on { display: flex; flex-direction: column; gap: 8px; margin-top: 26px; }
+.yd-on:empty { display: none; }
+.yd-tours { margin-top: 28px; }
+.yd-tours ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.yd-tours ol[hidden] { display: none; }
+.yd-tours li { margin: 0; padding: 0; }
+.yd-tours li::before { display: none; }
+.yd-tours li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t go" "m go" "row go"; align-items: center; gap: 4px 16px;
+  padding: 14px 16px 14px 18px; border: 1px solid #e3edf2; border-radius: 16px; background: #f8fbfc; color: inherit; text-decoration: none;
+  transition: border-color .25s, transform .25s, box-shadow .25s; }
+.yd-tours li a:hover { border-color: var(--brand-sky); transform: translateY(-1px); box-shadow: 0 10px 24px rgba(17, 45, 60, .08); }
+.yd-tours li a:focus-visible { outline: 2px solid var(--brand-sky); outline-offset: 2px; }
+.yd-t { grid-area: t; color: #1f3a4a; font: 400 1.4rem/1.15 var(--serif); }
+.yd-m { grid-area: m; color: #5b7383; font: 500 .84rem/1.4 var(--body); }
+.yd-tours .dbd-stay-row { grid-area: row; padding: 6px 0 0; }
+.yd-go { grid-area: go; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid #c3d6e0; border-radius: 50%; color: #1f3a4a;
+  font-style: normal; transition: background .25s, border-color .25s, color .25s; }
+.yd-tours li a:hover .yd-go { background: var(--brand-sky); border-color: var(--brand-sky); color: #fff; }
+.yd-guide .yd-none { margin: 0; padding: 10px 14px; border-radius: 12px; background: #fdf8ec; color: #4a6170; font: 400 .9rem/1.5 var(--body); }
+.yd-none a, .yd-all { color: var(--brand-blue); font-weight: 600; text-decoration: underline; text-decoration-color: rgba(31, 116, 186, .35); text-underline-offset: 3px; }
+.yd-all { display: inline-flex; align-items: center; gap: 6px; font: 600 .9rem/1.4 var(--title); }
+.yd-all svg { width: 16px; height: 16px; }
+.yd-guide .yd-more { margin: 12px 0 0; }
+.yd-guide .dbd-stay-go { margin: 24px 0 0; }
+@media (max-width: 760px) {
+  .yd-reg { grid-template-columns: minmax(0, 1fr); }
+  .yd-reg-n { grid-row: auto; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 8px; }
+  .yd-reg-n em { margin-top: 0; }
+  .yd-t { font-size: 1.25rem; }
+}
+.lt-cal.own { z-index: 60; }   /* (the calendar on the page, over the header) */
+@keyframes dbd-in { from { opacity: 0; transform: translateY(6px); } }
+@media (min-width: 980px) { .dbd-top:has(.dbd-when) { align-items: start; } }   /* (the heading beside the card, not under it) */
+@media (max-width: 600px) {
+  .dbd-when { padding: 16px 14px 18px; border-radius: 18px; }
+  .dbd-when-row { gap: 8px; }
+  .dbd-dt { flex: 1 1 auto; min-height: 44px; padding: 0 14px 0 40px; background-position: 13px 50%; font-size: .9rem; }
+  .dbd-pm { width: 34px; height: 34px; }
+  .dbd-len-n { min-width: 4em; font-size: .9rem; }
+  .day-free { padding: 24px 0; }
+  .day-free::before { height: 34px; }
+}
+@media (prefers-reduced-motion: reduce) { .dbd-stay, .day-date, .day-wx, .day-ons, .day-free { animation: none; } }
 .faq details { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; background: var(--white); }
 .faq summary { cursor: pointer; padding: 16px 20px; font: 600 1rem var(--title); color: var(--ink); list-style: none; position: relative; padding-right: 44px; }
 .faq summary::-webkit-details-marker { display: none; }

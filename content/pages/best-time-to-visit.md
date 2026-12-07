@@ -44,6 +44,16 @@ Sri Lanka has two monsoons, and they arrive at different times of year. From May
 :::
 
 ::: band mist
+~ Know your dates?
+
+## See your days on the island {#your-dates}
+
+Add the day you land and how long you’re staying. You’ll see where the sun is each day, what’s on, and which of our tours suit your dates.
+
+{{your-dates}}
+:::
+
+::: band
 ~ Month by month
 
 ## Sri Lanka, month by month {#months}
@@ -51,12 +61,4 @@ Sri Lanka has two monsoons, and they arrive at different times of year. From May
 The four weather regions across the year: gold is the best weather, sand is mixed and blue is the rainy season. It is worked out from 20 years of real rain records for every district. Pick a month to see where to go, what’s on and the tours at their best.
 
 {{month-guide}}
-:::
-
-::: band
-## Know your dates?
-
-Tell us when you are travelling and we will plan a private trip around the sunny side of the island.
-
-[Plan my trip](/contact-us/#plan){.btn .gold}
 :::

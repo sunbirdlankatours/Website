@@ -520,6 +520,15 @@ class Site:
         sample = os.path.join(ROOT, "sketches", "kurutu-gee", "sample-lines.txt")
         if not self.kurutu and not LIVE and os.path.exists(sample):
             self.kurutu, self.kurutu_sample = read_rows(sample), True
+        # special days on the island (content/special-days.txt): the Poya full moons, the New Year and so on, for the
+        # traveller's own dates on a tour's itinerary (day_by_day)
+        self.special_days = []
+        for r in read_rows(os.path.join(CONTENT, "special-days.txt")):
+            day, name, note = (r + ["", "", ""])[:3]
+            if not re.match(r"^\d{4}-\d\d-\d\d$", day) or not name:
+                print("Warning: special-days.txt has a line it can't read: %s" % " | ".join(r))
+                continue
+            self.special_days.append([day, name, note])
         self.testimonials = read_rows(os.path.join(CONTENT, "testimonials.txt"))
         self.partners = read_rows(os.path.join(CONTENT, "partners.txt"))
         self.representatives = read_rows(os.path.join(CONTENT, "representatives.txt"))
@@ -850,7 +859,8 @@ class Builder:
             out.append({"key": key, "say": say, "chip": chip or say[:1].upper() + say[1:], "photo": photo, "focus": focus,
                         "word": word.lower(), "places": [x.strip() for x in places.split(",") if x.strip()],
                         "words": [x.strip().replace("’", "'").lower() for x in words.split(",") if x.strip()],
-                        "months": [["", ""] for _ in range(12)]})
+                        "months": [["", ""] for _ in range(12)],
+                        "typed": [None] * 12})   # (only the team's own lines from moment_months: day_notes)
         by = {m["key"]: m for m in out}
         for mo in out:
             # the weather at its places (each the nearest rain records'), month by month: "Sunny in Wilpattu in August"
@@ -885,6 +895,7 @@ class Builder:
             k = {"good": "G", "swap": "S", "off": "O"}.get(kind.lower(), "G")
             for m in parse_months(months, "moment_months " + key):
                 by[key]["months"][m] = [k, say]
+                by[key]["typed"][m] = [k, say]
         self._moments = out
         return out
 
@@ -897,6 +908,37 @@ class Builder:
         has = lambda word, where: re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), where) is not None
         return [mo["key"] for mo in self.moments()
                 if any(has(norm(pl), s) for pl in mo["places"] for s in stops) or any(has(wd, text) for wd in mo["words"])]
+
+    def day_notes(self, places, text):
+        """What's on for one day of an itinerary, from the team's own lines in moment_months: the moments the day
+        has (it ends at one of their places, or its text uses one of their words: a day that only sets off from
+        Kandy isn't a Kandy day), each line as [kind (G good, S
+        on elsewhere, O off), the line, 12 letters with x for the months it's for]. A line that names a place on
+        the map is kept only for a day at that place, named in its first sentence ("Whale season off Mirissa" not on
+        a day at Trincomalee, "Yala often closes ... We'd go to Wilpattu" not on a day at Wilpattu), and
+        a moment good in every month (Ayurveda) says nothing about dates, so it's left out."""
+        norm = lambda x: x.replace("’", "'").lower()
+        names = [norm(p) for p in places]
+        plain = norm(re.sub(r"<[^>]+>", " ", text))
+        has = lambda word, where: re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), where) is not None
+        out = []
+        for mo in self.moments():
+            if all(mo["typed"]) or not any(mo["typed"]):
+                continue
+            if not (any(has(norm(pl), n) for pl in mo["places"] for n in names[-1:]) or any(has(wd, plain) for wd in mo["words"])):
+                continue
+            rows = {}
+            for m, row in enumerate(mo["typed"]):
+                if row:
+                    rows.setdefault((row[0], row[1]), ["."] * 12)[m] = "x"
+            for (kind, say), mask in rows.items():
+                said = norm(say)
+                first = said.split(". ")[0]   # (the day's place in the first sentence: "We'd go to Wilpattu" is no Wilpattu line)
+                named = [k for k in self.map_spots() if has(k, said)]
+                if named and not any(has(n, first) for n in names):
+                    continue
+                out.append([kind, say, "".join(mask)])
+        return out
 
     # the tour finder's answers (site.js has the same lists, and the trip letter reads them by number: add new
     # ones at the end)
@@ -1285,9 +1327,10 @@ class Builder:
             way.append(back[way[-1]])
         return way[::-1]
 
-    def map_points(self, name):
+    def map_points(self, name, quiet=False):
         """The map point(s) for a place as a day heading writes it: "Kandy", "Dambulla & Minneriya" (both),
-        "Kandy or Ella" (the first), as (name, lower-case key). [] when it's not on the map (the airport)."""
+        "Kandy or Ella" (the first), as (name, lower-case key). [] when it's not on the map (the airport).
+        quiet: no warning for a place that isn't on the map (tour_route already gave it)."""
         name = name.replace("’", "'").strip()
         if " or " in name:
             name = name.split(" or ")[0]
@@ -1295,7 +1338,7 @@ class Builder:
         for part in [x.strip() for x in name.split("&")]:
             if part.lower() in self.map_spots():
                 out.append((part, part.lower()))
-            elif part.lower() not in ("airport", "south coast", "north coast", "east coast", "west coast"):
+            elif not quiet and part.lower() not in ("airport", "south coast", "north coast", "east coast", "west coast"):
                 print("Warning: no map point for the tour stop %r (add it to MAP_POINTS in build.py)" % part)
         return out
 
@@ -2985,6 +3028,7 @@ class Builder:
             "hero": lambda: self.home_hero(),
             "categories": lambda: self.categories(),
             "monsoon-dial": lambda: self.monsoon_dial(),
+            "your-dates": lambda: self.guide_dates(),
             "island-dial": lambda: self.island_dial(),
             "ella-ride": lambda: self.ella_ride(),
             "place-show": lambda: self.place_show(),
@@ -3529,12 +3573,15 @@ class Builder:
         days = re.findall(r"<h3>(.*?)</h3>(.*?)(?=<h3>|\Z)", h3 + rest, flags=re.S)
         rows, stops, pics, caps = [], [], [], []
         linked = set()   # each place is a link once in the itinerary: on the first day it comes up
+        info, at = [], ""   # (for the traveller's own dates: day_info)
         for head, text in days:
             parts = [p.strip() for p in head.split(" · ")]
             label, title = parts[0], parts[-1]
             places = [p.strip() for p in parts[1].split("→")] if len(parts) > 2 else []
             m = re.search(r"\d+", label)
             num = m.group(0) if m else str(len(rows) + 1)
+            row, at = self.day_info(head, text, at, len(info))
+            info.append(row)
             imgs = re.findall(r'<img src="([^"]+)" alt="([^"]*)"', text)
             text = re.sub(r'<div class="gallery[^"]*">.*?</div>', "", text, flags=re.S).strip()   # photos are shown apart
             # the day's places that have a destination page get a link under the day's text, on the first day only
@@ -3585,11 +3632,116 @@ class Builder:
         return (
             '<section class="band dbd" id="itinerary"><div class="wrap">'
             '<div class="dbd-top"><div class="dbd-say"><p class="kicker">The itinerary</p><h2>Day by day</h2></div>'
-            '<div class="dbd-tools">{route}{lead}<button type="button" class="dbd-all" aria-pressed="false">'
+            '<div class="dbd-tools">{route}{lead}{when}<button type="button" class="dbd-all" aria-pressed="false">'
             '<span class="day-plus" aria-hidden="true"></span><span class="dbd-all-t">Open every day</span></button></div></div>'
             '<div class="dbd-grid{solo}">{side}<div class="dbd-days">{rows}</div></div>'
-            '</div></section>').format(route=route, lead=lead.strip(), side=side if first else "",
-                                       solo="" if first else " solo", rows="".join(rows))
+            '</div></section>').format(route=route, lead=lead.strip(), when=self.your_dates(info) if info else "",
+                                       side=side if first else "", solo="" if first else " solo", rows="".join(rows))
+
+    def day_info(self, head, text, at, i):
+        """One day of an itinerary for the traveller's own dates (site.js "your dates, your days"): [its first and
+        last day numbers ("Days 3–7": 3 and 7), the usual weather where they sleep (the last place of the heading
+        that's on the map) in 36 thirds of a month, what's on there (day_notes)], and that weather again, for the
+        next day: a day without places keeps the day before's. at: the day before's; i: how many days came before."""
+        parts = [p.strip() for p in head.split(" · ")]
+        label, title = parts[0], parts[-1]
+        places = [p.strip() for p in parts[1].split("→")] if len(parts) > 2 else []
+        ns = [int(x) for x in re.findall(r"\d+", label)] or [i + 1]
+        keys = [k for w in places for _, k in self.map_points(w, quiet=True)]
+        wx = self.wx_at(self.map_spots()[keys[-1]]) if keys and self.site.weather else None
+        at = wx["c36"] if wx else at
+        return [ns[0], ns[-1], at, self.day_notes(places, title + " " + text)], at
+
+    def tour_day_info(self, t):
+        """day_info for every day of a tour's itinerary ([] for a day tour), as the travel guide's dates need them."""
+        memo = self.__dict__.setdefault("_day_info", {})
+        if t["slug"] not in memo:
+            body, _ = markdown(t["body"])
+            it = re.search(r"<h2>Itinerary</h2>(.*?)(?=<h2>|\Z)", body, flags=re.S)
+            info, at = [], ""
+            if it:
+                lead, h3, rest = it.group(1).partition("<h3>")
+                for head, text in re.findall(r"<h3>(.*?)</h3>(.*?)(?=<h3>|\Z)", h3 + rest, flags=re.S):
+                    row, at = self.day_info(head, text, at, len(info))
+                    info.append(row)
+            memo[t["slug"]] = info
+        return memo[t["slug"]]
+
+    POYA_NOTE = "A full moon holiday. Temples fill with people in white, and shops and bars don’t sell alcohol"
+
+    def special_soon(self):
+        """The special days still to come (content/special-days.txt), each [date, name, what it means]."""
+        soon = (datetime.date.today() - datetime.timedelta(days=2)).isoformat()
+        return [[day, name, note or (self.POYA_NOTE if name.endswith("Poya") else "")]
+                for day, name, note in self.site.special_days if day >= soon]
+
+    def date_controls(self, n, hint):
+        """The day they land and the days they stay, as the two "your dates" cards share them (site.js ydCard)."""
+        return ('<div class="dbd-when-row"><label class="dbd-dt"><span class="dbd-dt-v">When do you land?</span>'
+                '<input type="date" aria-label="The day you land in Sri Lanka"></label>'
+                '<div class="dbd-len" role="group" aria-label="Your days in Sri Lanka">'
+                '<button type="button" class="dbd-pm" data-k="-1" aria-label="One day fewer">−</button>'
+                '<output class="dbd-len-n" aria-live="polite">%d days</output>'
+                '<button type="button" class="dbd-pm" data-k="1" aria-label="One day more">+</button></div></div>'
+                '<p class="dbd-when-hint">%s</p>' % (n, hint))
+
+    def guide_dates(self):
+        """{{your-dates}}, in the travel guide after the monsoon dial: the same "When do you land?" as on the tour pages
+        (their dates are shared), then for the stay: the four weather regions day by day (the sunniest first, "your
+        sunny side"), what's on (the page's lines for those months and the special days that fall in the stay), our
+        tours that suit those dates (site.js ranks them: the sunniest along their route on those very days, a little
+        less for every day of the stay left over) and "Send us these dates" (the letter on Contact). The tours'
+        days come from their itineraries (tour_day_info), so they agree with the tour pages."""
+        w = self.site.weather
+        if not w:
+            return ""
+        tours = []
+        for t in self.site.tours:
+            info = self.tour_day_info(t)
+            if info:
+                tours.append([t["title"], t["url"], max(x[1] for x in info), [x[:3] for x in info]])
+        shortest = min((x[2] for x in tours), default=0)
+        data = {"len": 10, "months": MONTHS, "events": w["events"], "special": self.special_soon(), "tours": tours,
+                "regions": [[r["name"], r["places"], r["c36"]] for r in w["regions"]]}
+        return (
+            '<div class="yd-guide"><div class="dbd-when" hidden>{controls}'
+            '<div class="dbd-stay" hidden><p class="dbd-stay-say"></p>'
+            '<div class="yd-regs"></div>'
+            '<p class="yd-note"><a href="#dial">The usual weather, from 20 years of rain records. Not a forecast.</a></p>'
+            '<div class="yd-on"></div>'
+            '<div class="yd-tours"><p class="yd-k">Our tours for your dates</p><ol></ol>'
+            '<p class="yd-none" hidden>Our tours take {shortest} days or more. We’ll plan a shorter trip for you, by hand, or see '
+            '<a href="/tours/?len=0#planner">our day trips</a>.</p>'
+            '<p class="yd-more"><a class="yd-all" href="/tours/">All our tours for your dates{arrow}</a></p></div>'
+            '<p class="dbd-stay-go"><a class="btn gold dbd-send" href="/contact-us/#plan">Send us these dates{arrow}</a></p>'
+            '</div><script type="application/json" class="dbd-data">{data}</script></div></div>'
+        ).format(controls=self.date_controls(10, "Add your dates to see where the sun is each day, what’s on and the tours that suit them."),
+                 shortest=shortest, arrow=ICON["arrow"], data=json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+
+    def your_dates(self, info):
+        """The "When do you land?" card above a tour's days (site.js "your dates, your days"): the arrival date and
+        the days of the stay (the tour's length to start with), then the stay as a row of days coloured by their
+        usual weather, and "Send us these dates". Hidden without JavaScript. Its data: every day's numbers, weather
+        and notes (day_by_day), the special days still to come (content/special-days.txt) and the month names.
+        The links are real links, so a site in a sub-folder (apply_base_path) gets them right."""
+        w, n = self.site.weather, max(x[1] for x in info)
+        data = {"days": info, "len": n, "months": MONTHS, "special": self.special_soon(),
+                "icons": {"G": ICON["sun"], "M": ICON["cloud-sun"], "R": ICON["rain"]}}
+        return (
+            '<div class="dbd-when" hidden>{controls}'
+            '<div class="dbd-stay" hidden>'
+            '<p class="dbd-stay-say"></p>'
+            '<div class="dbd-stay-row"></div>'
+            '<p class="dbd-stay-wx"><span class="dbd-stay-wt"></span>{guide}</p>'
+            '<p class="dbd-stay-fit" hidden><span></span> <a class="dbd-fit" href="/tours/"></a></p>'
+            '<p class="dbd-stay-go"><button type="button" class="btn gold dbd-send">Send us these dates{arrow}</button></p>'
+            '</div>'
+            '<script type="application/json" class="dbd-data">{data}</script></div>'
+        ).format(controls=self.date_controls(n, "Add your dates to see each day’s date, its usual weather and what’s on."),
+                 arrow=ICON["arrow"],
+                 guide=(' <a href="%s#dial">The usual weather, from 20 years of rain records. Not a forecast.</a>' % esc(w["url"])
+                        if w else ""),
+                 data=json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
 
     def faq_details(self, body):
         # FAQ -> collapsible questions

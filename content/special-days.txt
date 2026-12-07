@@ -1,0 +1,29 @@
+# Special days on the island. When a traveller adds their dates on a tour page, a day of the itinerary that falls
+# on one of these says so (build.py day_by_day, site.js "your dates, your days").
+# Format:  date | name | what it means for a traveller (optional)
+#   date: YYYY-MM-DD, one line for each day
+#   A name ending in "Poya" with no third part gets the usual Poya line: "A full moon holiday. Temples fill with
+#   people in white, and shops and bars don't sell alcohol."
+# Each year, add the next year's dates from the government gazette of public holidays. Old dates can stay: the
+# site only shows the days inside a traveller's stay.
+#   2027: Gazette Extraordinary No. 2493/05 of 16 June 2026 (copied 2026-12-07 from holiday lists that cite it;
+#   the team should check them against the gazette)
+#   December 2026: from a holiday calendar site, not the gazette (please check)
+
+2026-12-23 | Unduvap Poya
+2027-01-15 | Thai Pongal | The Tamil harvest festival, a public holiday, celebrated most in the north and east
+2027-01-22 | Duruthu Poya
+2027-02-20 | Navam Poya
+2027-03-22 | Medin Poya
+2027-04-13 | The day before the New Year | Sinhala and Tamil New Year’s Eve, a public holiday. Many shops close for a few days
+2027-04-14 | Sinhala and Tamil New Year | A public holiday spent with family. Many shops and restaurants close for a few days
+2027-04-20 | Bak Poya
+2027-05-19 | Vesak Poya | The Vesak full moon: lanterns everywhere at night and free food by the roads. Shops and bars don’t sell alcohol
+2027-05-20 | The day after Vesak | A public holiday, with the Vesak lanterns still lit at night
+2027-06-18 | Poson Poya | The Poson full moon: pilgrims in white fill Anuradhapura and Mihintale. Shops and bars don’t sell alcohol
+2027-07-18 | Esala Poya
+2027-08-16 | Nikini Poya
+2027-09-15 | Binara Poya
+2027-10-15 | Vap Poya
+2027-11-13 | Il Poya
+2027-12-13 | Unduvap Poya

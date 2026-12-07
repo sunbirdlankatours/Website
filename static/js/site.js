@@ -1734,6 +1734,162 @@
     return api;
   };
 
+  // ---- a date card: on computers our own calendar in the site's style instead of the browser's grey one (phones
+  // keep theirs: the iPhone and Android wheels suit a thumb). The trip letter's arrival date and the tour pages'
+  // "When do you land?" use it. The date box stays a real date field (its value, a date typed in); the page opens
+  // the card on a click, Enter, Space or Alt+Down. Picking a day sets the field and sends it a "change". The month
+  // in the serif, today ringed, the picked day filled, past days faded, Clear and Today at the foot.
+  // opts: host (where the card goes; else the page), months (the twelve names), label (said by screen readers),
+  // tint(id) (true for a day to tint softly: the letter's third of a month, a tour page's stay) and start() (the
+  // day it opens on while the field is empty; "" for today).
+  var dateCard = function (opts) {
+    var pad2 = function (n) { return ("0" + n).slice(-2); };
+    var iso = function (t) { return t.getFullYear() + "-" + pad2(t.getMonth() + 1) + "-" + pad2(t.getDate()); };
+    var today = new Date(), todayIso = iso(today), M = opts.months;
+    var cal = null, calIn = null, calY = 0, calM = 0, calAt = "";
+    var DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    var WK1 = 1;   // the week starts on the visitor's own first day: Monday, or Sunday in the US and others
+    try {
+      var wkLoc = new Intl.Locale(navigator.language || "en-GB"), wkInfo = wkLoc.getWeekInfo ? wkLoc.getWeekInfo() : wkLoc.weekInfo;
+      if (wkInfo && wkInfo.firstDay) WK1 = wkInfo.firstDay % 7;
+    } catch (err) { /* Monday */ }
+    var dayOf = function (id) { var p = id.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
+    var calBuild = function () {
+      var arrow = function (k, say, path) {
+        return '<button type="button" class="lt-cal-n" data-m="' + k + '" aria-label="' + say + '"><svg viewBox="0 0 24 24" aria-hidden="true">' +
+          '<path d="' + path + '"/></svg></button>';
+      };
+      var heads = "";
+      for (var i = 0; i < 7; i++) { var n = DAYN[(WK1 + i) % 7]; heads += '<th scope="col" aria-label="' + n + '">' + n.charAt(0) + "</th>"; }
+      cal = d.createElement("div");
+      cal.className = "lt-cal" + (opts.host ? "" : " own");
+      cal.setAttribute("role", "dialog");
+      cal.setAttribute("aria-modal", "true");
+      cal.setAttribute("aria-label", opts.label || "Choose a date");
+      cal.innerHTML = '<div class="lt-cal-h">' + arrow(-1, "Previous month", "M14.5 6l-6 6 6 6") + '<p class="lt-cal-m" aria-live="polite"></p>' +
+        arrow(1, "Next month", "M9.5 6l6 6-6 6") + "</div>" +
+        '<table class="lt-cal-g"><thead><tr>' + heads + "</tr></thead><tbody></tbody></table>" +
+        '<div class="lt-cal-f"><button type="button" class="lt-cal-x">Clear</button><button type="button" class="lt-cal-t">Today</button></div>';
+      (opts.host || d.body).appendChild(cal);
+      cal.addEventListener("mousedown", function (e) { if (!e.target.closest("button")) e.preventDefault(); });   // (focus stays put)
+      cal.addEventListener("click", function (e) {
+        var b = e.target.closest("button");
+        if (!b || b.disabled) return;
+        if (b.classList.contains("lt-cal-d")) calPick(b.getAttribute("data-d"));
+        else if (b.classList.contains("lt-cal-x")) calPick("");
+        else if (b.classList.contains("lt-cal-t")) calPick(todayIso);
+        else {   // a month back or on: the same day of the month, or the nearest one there is (and never before today)
+          var k = +b.getAttribute("data-m"), was = dayOf(calAt).getDate(), y = calY, m = calM + k;
+          var to = new Date(y, m, Math.min(was, new Date(y, m + 1, 0).getDate()));
+          calGo(iso(to) < todayIso ? todayIso : iso(to), false);
+          if (b.disabled) cal.querySelector(".lt-cal-n[data-m='1']").focus();
+        }
+      });
+      cal.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); calShut(true); return; }   // (not the letter)
+        if (e.key === "Tab") {   // round and round inside the card
+          var f = [].slice.call(cal.querySelectorAll("button")).filter(function (x) { return !x.disabled && x.tabIndex >= 0; });
+          var i = f.indexOf(d.activeElement);
+          if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+          return;
+        }
+        var b = e.target.closest(".lt-cal-d");
+        if (!b) return;
+        var t = dayOf(b.getAttribute("data-d")), step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+        var col = (t.getDay() - WK1 + 7) % 7;
+        if (step) t.setDate(t.getDate() + step);
+        else if (e.key === "Home") t.setDate(t.getDate() - col);
+        else if (e.key === "End") t.setDate(t.getDate() + 6 - col);
+        else if (e.key === "PageUp" || e.key === "PageDown") {   // a month (with Shift a year) back or on
+          var k = (e.key === "PageUp" ? -1 : 1) * (e.shiftKey ? 12 : 1), was = t.getDate();
+          t = new Date(t.getFullYear(), t.getMonth() + k, 1);
+          t.setDate(Math.min(was, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()));
+        } else return;
+        e.preventDefault();
+        calGo(iso(t) < todayIso ? todayIso : iso(t), true);
+      });
+    };
+    // the month on show, its days in six rows (so the card keeps one height), the day with the focus
+    var calDraw = function () {
+      var first = new Date(calY, calM, 1), n = new Date(calY, calM + 1, 0).getDate(), lead = (first.getDay() - WK1 + 7) % 7;
+      var picked = calIn ? calIn.value : "", html = "";
+      cal.querySelector(".lt-cal-m").textContent = M[calM] + " " + calY;
+      cal.querySelector(".lt-cal-n[data-m='-1']").disabled = calY * 12 + calM <= today.getFullYear() * 12 + today.getMonth();
+      for (var c = 0; c < 42; c++) {
+        if (c % 7 === 0) html += (c ? "</tr>" : "") + "<tr>";
+        var dd = c - lead + 1;
+        if (dd < 1 || dd > n) { html += "<td></td>"; continue; }
+        var id = iso(new Date(calY, calM, dd));
+        html += '<td><button type="button" class="lt-cal-d' + (id === todayIso ? " now" : "") + (opts.tint && opts.tint(id) ? " in" : "") +
+          '" data-d="' + id + '" tabindex="' + (id === calAt ? "0" : "-1") + '" aria-pressed="' + (id === picked) + '"' + (id < todayIso ? " disabled" : "") +
+          ' aria-label="' + DAYN[new Date(calY, calM, dd).getDay()] + " " + dd + " " + M[calM] + " " + calY + (id === todayIso ? ", today" : "") + '">' + dd + "</button></td>";
+      }
+      cal.querySelector("tbody").innerHTML = html + "</tr>";
+    };
+    var calGo = function (id, focus) {   // the focus to a day, turning the month if it's in another
+      var t = dayOf(id);
+      calAt = id;
+      calY = t.getFullYear();
+      calM = t.getMonth();
+      calDraw();
+      var b = cal.querySelector(".lt-cal-d[data-d='" + id + "']");
+      if (b && focus) b.focus({ preventScroll: true });
+    };
+    // under the date box, or above it when there is no room below; kept on the screen
+    var calPlace = function () {
+      var r = calIn.getBoundingClientRect(), w = cal.offsetWidth, h = cal.offsetHeight;
+      var vw = d.documentElement.clientWidth, vh = window.innerHeight, below = vh - r.bottom - 20, above = r.top - 20;
+      var up = below < h && above > below;
+      cal.style.left = Math.max(16, Math.min(r.left, vw - w - 16)) + "px";
+      cal.style.top = (up ? Math.max(12, r.top - 8 - h) : Math.max(12, Math.min(r.bottom + 8, vh - h - 12))) + "px";
+      cal.classList.toggle("up", up);
+    };
+    var calOpen = function (input) {
+      if (!cal) calBuild();
+      calIn = input;
+      // it opens on the date picked, else where start() says, else on today
+      var at = input.value && input.value >= todayIso ? input.value : (opts.start && opts.start()) || "";
+      calGo(at || todayIso, false);
+      input.setAttribute("aria-haspopup", "dialog");
+      input.setAttribute("aria-expanded", "true");
+      cal.classList.add("on");
+      calPlace();
+      var b = cal.querySelector(".lt-cal-d[data-d='" + calAt + "']");
+      if (b) b.focus({ preventScroll: true });
+      d.addEventListener("pointerdown", calOut, true);
+      window.addEventListener("scroll", calShut, true);
+      window.addEventListener("resize", calShut);
+    };
+    // closed: by Esc or a pick (the focus back to the date box), a click outside it, a scroll or a resize
+    var calShut = function (back) {
+      if (!cal || !cal.classList.contains("on")) return;
+      cal.classList.remove("on");
+      d.removeEventListener("pointerdown", calOut, true);
+      window.removeEventListener("scroll", calShut, true);
+      window.removeEventListener("resize", calShut);
+      if (!calIn) return;
+      calIn.setAttribute("aria-expanded", "false");
+      if (back === true && calIn.isConnected) calIn.focus({ preventScroll: true });
+    };
+    var calOut = function (e) {
+      var box = calIn && (calIn.closest("label") || calIn);
+      if (!cal.contains(e.target) && !(box && box.contains(e.target))) calShut(false);   // (the box itself: its click closes it)
+    };
+    var calPick = function (id) {
+      if (calIn && calIn.isConnected) {
+        calIn.value = id;
+        calIn.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      calShut(true);
+    };
+    return {
+      own: function () { return !finger.matches; },
+      open: calOpen,
+      shut: calShut,
+      isOpenFor: function (input) { return !!cal && cal.classList.contains("on") && calIn === input; }
+    };
+  };
+
   // ---- weather: "When are you travelling?" on tour category pages, and the monsoon dial (best time to visit).
   // The facts come with the page (the #sb-weather JSON, written by build.py from best-time-to-visit.md and each
   // tour's best_months / mixed_months). The month a visitor picks is remembered for the rest of the visit
@@ -1769,6 +1925,389 @@
   var THIRD = ["Early", "Mid", "Late"];
 
   // "late May": month m, and with p (0-2) which part of it
+  // ---- "your dates, your days": the day the traveller lands and how many days they stay, on the tour pages (above
+  // the itinerary: build.py your_dates) and in the travel guide (after the monsoon dial: build.py guide_dates). The
+  // dates are the trip letter's (sbLetter), so they follow the traveller round the site: set here they're written
+  // into the letter, set in the letter they show here ("sb-dates" both ways). The weather is the usual weather from
+  // the rain records, as on the monsoon dial: "usually", never a forecast.
+  var ydHelp = function (M) {
+    var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    var pad2 = function (n) { return ("0" + n).slice(-2); };
+    var iso = function (t) { return t.getFullYear() + "-" + pad2(t.getMonth() + 1) + "-" + pad2(t.getDate()); };
+    var dayOf = function (id) { var p = id.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
+    var plus = function (id, n) { var t = dayOf(id); t.setDate(t.getDate() + n); return iso(t); };
+    var mon = function (t) { return M[t.getMonth()].slice(0, 3); };
+    return {
+      WD: WD, WX: { G: "Usually sunny", M: "Sun and showers", R: "Rainy season" }, M: M,
+      iso: iso, todayIso: iso(new Date()), dayOf: dayOf, plus: plus, mon: mon,
+      // "Tue 13 Jan" (with the year: "Tue 13 Jan 2027"); a stretch: "Wed 15 – Sun 19 Jan", "Fri 30 Jan – Tue 3 Feb"
+      short: function (id, year) { var t = dayOf(id); return WD[t.getDay()] + " " + t.getDate() + " " + mon(t) + (year ? " " + t.getFullYear() : ""); },
+      span: function (a, b) {
+        if (a === b) return this.short(a);
+        var x = dayOf(a), y = dayOf(b);
+        return WD[x.getDay()] + " " + x.getDate() + (x.getMonth() === y.getMonth() ? "" : " " + mon(x)) + " – " + this.short(b);
+      },
+      // a day as a third of its month (0-35), as the rain records count them
+      third: function (id) { var t = dayOf(id), dd = t.getDate(); return t.getMonth() * 3 + (dd <= 10 ? 0 : dd <= 20 ? 1 : 2); },
+      // a stretch of days as one: mostly sunny G, mostly rainy R, else M (build.py route_code)
+      together: function (cs) {
+        cs = cs.filter(Boolean);
+        if (!cs.length) return "";
+        var sc = cs.reduce(function (t, c) { return t + (c === "G" ? 2 : c === "M" ? 1 : 0); }, 0) / cs.length;
+        return sc >= 1.5 ? "G" : sc >= 0.9 ? "M" : "R";
+      },
+      lenOf: function (n) { return n <= 1 ? 0 : n <= 6 ? 1 : n <= 8 ? 2 : n <= 13 ? 3 : 4; }   // (the tour finder's lengths)
+    };
+  };
+  // the stay as a row of days, a circle a day; at(k, id) gives each one's colour (G, M, R, own, x), link and title.
+  // With wd, the weekday above; with months, the month under the first day and each 1st. Past about two weeks on a
+  // phone there's no room for every number: the days become small beads (always, with beads).
+  var ydRow = function (el, h, date, n, at, o) {
+    o = o || {};
+    var W = el.clientWidth || 320, cw = Math.min(o.max || 40, W / n), nums = !o.beads && cw >= 24, html = "", lastM = -99;
+    el.style.setProperty("--cw", cw.toFixed(2) + "px");
+    el.classList.toggle("tight", !nums);
+    for (var k = 1; k <= n; k++) {
+      var id = h.plus(date, k - 1), t = h.dayOf(id), x = at(k, id), tag = x.href ? "a" : "span";
+      var showM = o.months && (k === 1 || t.getDate() === 1) && (k - 1) * cw - lastM >= 34;
+      if (showM) lastM = (k - 1) * cw;
+      html += "<" + tag + ' class="dbd-c ' + x.c + '"' + (x.href ? ' href="' + x.href + '" tabindex="-1"' : "") + ' title="' + escHtml(x.title) + '">' +
+        (nums && o.wd ? "<i>" + h.WD[t.getDay()].charAt(0) + "</i>" : "") + "<b>" + (nums ? t.getDate() : "") + "</b>" +
+        (showM ? '<em class="' + (k > 1 ? "on" : "") + '">' + h.mon(t) + "</em>" : "") + "</" + tag + ">";
+    }
+    el.innerHTML = html;
+  };
+  // the card both share (build.py date_controls): the day they land (on computers our calendar card, dateCard, the
+  // stay tinted; on phones the phone's own wheels) and the days they stay (− 7 days +, starting at the tour's own
+  // length, or 10 in the guide); "You land … and fly home …"; then view(st, h, dated) draws the rest.
+  var ydCard = function (box, data, view) {
+    var q$ = function (sel) { return box.querySelector(sel); };
+    var input = q$(".dbd-dt input"), said = q$(".dbd-dt-v"), lenOut = q$(".dbd-len-n"), hint = q$(".dbd-when-hint");
+    var stay = q$(".dbd-stay"), sayEl = q$(".dbd-stay-say"), sendBtn = q$(".dbd-send");
+    if (!input || !said || !lenOut || !stay || !sayEl) return;
+    var MAXD = 30, h = ydHelp(data.months), D0 = data.len >= 1 && data.len <= MAXD ? data.len : 10;
+    var st = { date: "", days: D0, set: false };
+    try {
+      var o0 = (JSON.parse(sessionStorage.getItem("sbLetter") || "null") || {}).s || {};
+      if (typeof o0.date === "string" && /^\d{4}-\d\d-\d\d$/.test(o0.date) && o0.date >= h.todayIso) st.date = o0.date;
+      if (o0.days >= 1 && o0.days <= MAXD && o0.days === Math.round(o0.days)) { st.days = o0.days; st.set = true; }
+    } catch (err) { /* nothing kept */ }
+    var write = function () {
+      try {
+        var all = JSON.parse(sessionStorage.getItem("sbLetter") || "null") || {}, o = all.s || {};
+        o.date = st.date;
+        if (st.set) o.days = st.days;
+        if (st.date) {   // the month and its third go with it, as when the date is picked in the letter
+          var v = h.third(st.date);
+          o.month = Math.floor(v / 3);
+          o.part = v % 3;
+          setMonth(o.month);
+          setPart(o.part);
+        }
+        all.s = o;
+        sessionStorage.setItem("sbLetter", JSON.stringify(all));
+      } catch (err) { /* not kept */ }
+      try { d.dispatchEvent(new CustomEvent("sb-dates", { detail: { date: st.date, days: st.set ? st.days : 0, from: "days" } })); } catch (err) { /* old browser */ }
+    };
+    var draw = function () {
+      var dated = !!st.date;
+      input.min = h.todayIso;
+      if (input.value !== st.date) input.value = st.date;
+      said.textContent = dated ? h.short(st.date, true) : "When do you land?";
+      box.classList.toggle("dated", dated);
+      lenOut.textContent = st.days + (st.days === 1 ? " day" : " days");
+      box.querySelectorAll(".dbd-pm").forEach(function (b) { b.disabled = +b.getAttribute("data-k") < 0 ? st.days <= 1 : st.days >= MAXD; });
+      if (hint) hint.hidden = dated;
+      stay.hidden = !dated;
+      if (dated) {
+        var last = h.plus(st.date, st.days - 1);
+        sayEl.innerHTML = "You land <b>" + h.short(st.date, true) + "</b>" + (st.days > 1 ? " and fly home <b>" +
+          h.short(last, h.dayOf(last).getFullYear() !== h.dayOf(st.date).getFullYear()) + "</b>" : "");
+      }
+      view(st, h, dated);
+    };
+    var card = dateCard({ months: data.months, label: "Choose the day you land",
+      tint: function (id) { return !!st.date && id >= st.date && id <= h.plus(st.date, st.days - 1); } });
+    input.addEventListener("mousedown", function (e) { if (card.own()) e.preventDefault(); });
+    input.addEventListener("click", function (e) {
+      if (!card.own()) return;
+      e.preventDefault();
+      if (card.isOpenFor(input)) card.shut(true);
+      else card.open(input);
+    });
+    input.addEventListener("keydown", function (e) {
+      if (card.own() && (e.key === "Enter" || e.key === " " || e.key === "F4" || (e.altKey && e.key === "ArrowDown"))) {
+        e.preventDefault();
+        card.open(input);
+      }
+    });
+    input.addEventListener("change", function () {
+      var v = input.value;
+      st.date = /^\d{4}-\d\d-\d\d$/.test(v) && v >= h.todayIso ? v : "";
+      write();
+      draw();
+    });
+    // the days: one more or fewer, with the days slider's light click (a fuller one at each whole week)
+    box.addEventListener("click", function (e) {
+      var b = e.target.closest(".dbd-pm");
+      if (!b || b.disabled) return;
+      st.days = Math.max(1, Math.min(MAXD, st.days + +b.getAttribute("data-k")));
+      st.set = true;
+      tick(st.days % 7 === 0);
+      write();
+      draw();
+    });
+    // "Send us these dates": a button opens the letter on this page (its dates are in it already); a link (the
+    // guide) goes to the letter on Contact, which reads them from the draft
+    if (sendBtn && sendBtn.tagName === "BUTTON") sendBtn.addEventListener("click", function () {
+      write();
+      var heard = false;
+      try { heard = !d.dispatchEvent(new CustomEvent("sb-letter", { cancelable: true })); } catch (err) { /* old browser */ }
+      if (!heard) location.hash = "#enquire";   // (no letter on the page: its form)
+    });
+    // dates written into the letter show here too
+    d.addEventListener("sb-dates", function (e) {
+      var x = e.detail;
+      if (!x || x.from !== "letter") return;
+      st.date = x.date && x.date >= h.todayIso ? x.date : "";
+      if (x.days >= 1 && x.days <= MAXD) { st.days = x.days; st.set = true; }
+      draw();
+    });
+    // a new width (a phone turned, a window resized): the rows of days again
+    if (window.ResizeObserver) {
+      var lastW = 0;
+      new ResizeObserver(function () {
+        var w = stay.clientWidth;
+        if (w && w !== lastW && st.date) { var first = !lastW; lastW = w; if (!first) draw(); }
+      }).observe(stay);
+    } else window.addEventListener("resize", function () { if (st.date) draw(); });
+    box.hidden = false;
+    draw();
+  };
+
+  // tour pages: every day of the itinerary shows its date, the usual weather where they sleep that night in that
+  // part of the month, and what's on (the moments' months in tours.md, the Poya days and holidays in
+  // special-days.txt). Above the days: the stay as a row of days in the weather's colours. A stay longer than the
+  // tour shows its own days, to plan by hand; a shorter one fades the days after they fly home and points to the
+  // tours that fit. "Send us these dates" opens the letter ("sb-letter").
+  (function () {
+    var box = d.querySelector(".dbd .dbd-when"), dbd = box && box.closest(".dbd"), dataEl = box && box.querySelector(".dbd-data");
+    if (!box || !dbd || !dataEl) return;
+    var data;
+    try { data = JSON.parse(dataEl.textContent); } catch (err) { return; }
+    var rowEl = box.querySelector(".dbd-stay-row"), wxEl = box.querySelector(".dbd-stay-wt"), fitEl = box.querySelector(".dbd-stay-fit");
+    var fitA = box.querySelector(".dbd-fit"), daysEl = dbd.querySelector(".dbd-days");
+    if (!rowEl || !wxEl || !fitEl || !fitA || !daysEl) return;
+    var LEN = data.len, ICONS = data.icons || {}, SPECIAL = data.special || [];
+    // the itinerary's days, each with its row: its day numbers, weather (36 letters) and notes (build.py day_info)
+    var rows = [].slice.call(daysEl.querySelectorAll(".day")).map(function (el, i) {
+      var x = data.days[i] || [i + 1, i + 1, "", []];
+      return { el: el, a: x[0], b: x[1], wx: x[2] || "", notes: x[3] || [] };
+    });
+    if (!rows.length) return;
+    var rowAt = function (k) { for (var i = 0; i < rows.length; i++) if (rows[i].a <= k && k <= rows[i].b) return rows[i]; return null; };
+    // a child of el with class cls, made when missing (after the element "after", else at the end)
+    var part = function (el, cls, tag, after) {
+      var x = el.querySelector("." + cls);
+      if (!x) {
+        x = d.createElement(tag || "span");
+        x.className = cls;
+        el.insertBefore(x, after ? after.nextSibling : null);
+      }
+      return x;
+    };
+    var drop = function (el, sel) { el.querySelectorAll(sel).forEach(function (x) { x.parentNode.removeChild(x); }); };
+
+    ydCard(box, data, function (st, h, dated) {
+      var N = st.days;
+      // what's on during days a to b of the stay: the moments' lines for their months, then the special days
+      var notesFor = function (r, a, b) {
+        var out = [], seen = {};
+        for (var k = a; k <= b; k++) {
+          var id = h.plus(st.date, k - 1), m = h.dayOf(id).getMonth();
+          r.notes.forEach(function (n) {
+            if (n[2].charAt(m) === "x" && !seen[n[1]]) { seen[n[1]] = 1; out.push([n[0], escHtml(n[1])]); }
+          });
+          SPECIAL.forEach(function (sp) {
+            if (sp[0] !== id) return;
+            out.push(["D", "<b>" + (a !== b ? h.short(id) + " · " : "") + escHtml(sp[1]) + "</b>" + (sp[2] ? " · " + escHtml(sp[2]) : "")]);
+          });
+        }
+        return out;
+      };
+      // the days of the itinerary, dated (or, with no date, as they were)
+      rows.forEach(function (r) {
+        var meta = r.el.querySelector(".day-meta"), n = meta && meta.querySelector(".day-n"), head = r.el.querySelector(".day-head");
+        var title = head && head.querySelector(".day-title");
+        if (!meta || !n || !head || !title) return;
+        if (!dated) { drop(r.el, ".day-date, .day-wx, .day-ons"); r.el.classList.remove("past"); return; }
+        var gone = r.a > N, last = Math.min(r.b, Math.max(N, r.a));
+        part(meta, "day-date", "span", n).textContent = h.span(h.plus(st.date, r.a - 1), h.plus(st.date, (gone ? r.b : last) - 1));
+        r.el.classList.toggle("past", gone);
+        var chip = part(meta, "day-wx");
+        if (gone) {
+          chip.className = "day-wx gone";
+          chip.textContent = "After you fly home";
+        } else {
+          var cs = [];
+          for (var k = r.a; k <= last; k++) if (r.wx) cs.push(r.wx.charAt(h.third(h.plus(st.date, k - 1))));
+          var c = h.together(cs);
+          chip.className = "day-wx " + (c || "none");
+          chip.innerHTML = c ? (ICONS[c] || "") + "<span>" + h.WX[c] + "</span>" : "";
+        }
+        var notes = gone ? [] : notesFor(r, r.a, last);
+        if (!notes.length) { drop(r.el, ".day-ons"); return; }
+        part(head, "day-ons", "span", title).innerHTML = notes.map(function (x) {
+          return '<span class="day-on ' + x[0] + '"><i aria-hidden="true"></i><span>' + x[1] + "</span></span>";
+        }).join("");
+      });
+      // the days past the tour's own: theirs, planned by hand
+      var free = daysEl.querySelector(".day-free");
+      if (dated && N > LEN) {
+        if (!free) {
+          free = d.createElement("div");
+          free.className = "day-free";
+          free.id = "day-free";
+          free.innerHTML = '<span class="day-stop" aria-hidden="true"></span><div class="day-head"><span class="day-meta">' +
+            '<span class="day-n"></span><span class="day-date"></span></span><p class="day-title"></p><p class="day-free-t"></p></div>';
+          daysEl.appendChild(free);
+        }
+        var more = N - LEN;
+        free.querySelector(".day-n").textContent = more === 1 ? "Day " + N : "Days " + (LEN + 1) + "–" + N;
+        free.querySelector(".day-date").textContent = h.span(h.plus(st.date, LEN), h.plus(st.date, N - 1));
+        free.querySelector(".day-title").textContent = more === 1 ? "Your own day" : "Your own days";
+        free.querySelector(".day-free-t").textContent = "The tour ends on day " + LEN + ", but you needn’t fly home then. Stay on by " +
+          "the sea, add a place you’d love, or simply rest. We’ll plan " + (more === 1 ? "it" : "them") + " with you, by hand.";
+      } else if (free) free.parentNode.removeChild(free);
+      dbd.classList.toggle("dated", dated);
+      if (!dated) return;
+
+      // the stay, a circle a day; a day takes you to it
+      ydRow(rowEl, h, st.date, N, function (k, id) {
+        var r = rowAt(k), c = r && r.wx ? r.wx.charAt(h.third(id)) : "";
+        return { c: r ? c || "x" : "own", href: "#" + (r ? r.el.id : "day-free"),
+          title: "Day " + k + " · " + h.short(id) + (r && c ? " · " + h.WX[c] : r ? "" : " · your own day") };
+      }, { wd: true, months: true });
+      // the weather over the tour's days in the stay
+      var n = 0, c = { G: 0, M: 0, R: 0 };
+      for (var k = 1; k <= Math.min(N, LEN); k++) {
+        var r = rowAt(k), x = r && r.wx ? r.wx.charAt(h.third(h.plus(st.date, k - 1))) : "";
+        if (x) { c[x]++; n++; }
+      }
+      var bits = [], counted = [];
+      if (c.G) { bits.push("usually sunny"); counted.push(c.G); }
+      if (c.M) { bits.push("with sun and showers"); counted.push(c.M); }
+      if (c.R) { bits.push("in the rainy season"); counted.push(c.R); }
+      wxEl.textContent = !n ? "" : c.G === n ? (n === 1 ? "Usually sunny." : N > LEN ? "All " + n + " days of the tour usually sunny." : "Every day usually sunny.") :
+        bits.map(function (b, i) { return counted[i] + (i ? " " : counted[i] === 1 ? " day " : " days ") + b; }).join(", ") + ".";
+      // a stay that isn't the tour's length
+      var sp = fitEl.querySelector("span");
+      fitEl.hidden = N === LEN;
+      fitA.hidden = N >= LEN;
+      if (N > LEN) sp.textContent = "This tour takes " + LEN + " days, so you have " + (N - LEN) + (N - LEN === 1 ? " day" : " days") +
+        " of your own. We’ll plan " + (N - LEN === 1 ? "it" : "them") + " with you, by hand.";
+      else if (N < LEN) {
+        sp.textContent = "This tour takes " + LEN + " days, and you have " + N + ". We can shorten it for you, or see";
+        var v = h.third(st.date);
+        fitA.textContent = N === 1 ? "our day trips" : "our tours for " + N + " days";
+        fitA.search = "?len=" + h.lenOf(N) + "&month=" + (Math.floor(v / 3) + 1) + "&part=" + (v % 3 + 1);
+        fitA.hash = "planner";
+      }
+    });
+  })();
+
+  // the travel guide (after the monsoon dial): for their dates, the four weather regions day by day (the sunniest
+  // first: "your sunny side"), what's on (the page's lines for those months, the special days in the stay) and our
+  // tours that suit them: those that fit the stay, the sunniest along their route on those very days first, a
+  // little less for each day of the stay they leave over; at most three. Each tour's page shows the same dates.
+  (function () {
+    var box = d.querySelector(".yd-guide .dbd-when"), dataEl = box && box.querySelector(".dbd-data");
+    if (!box || !dataEl) return;
+    var data;
+    try { data = JSON.parse(dataEl.textContent); } catch (err) { return; }
+    var regsEl = box.querySelector(".yd-regs"), onEl = box.querySelector(".yd-on"), listEl = box.querySelector(".yd-tours ol");
+    var noneEl = box.querySelector(".yd-none"), allA = box.querySelector(".yd-all");
+    if (!regsEl || !onEl || !listEl || !noneEl || !allA) return;
+    // the site may live in a sub-folder (build.py apply_base_path): the tours' addresses get the same start
+    var base = allA.getAttribute("href").replace(/\/tours\/.*$/, "");
+    var REG = data.regions || [], TOURS = data.tours || [], SPECIAL = data.special || [], EVENTS = data.events || [];
+    var score = function (c) { return c === "G" ? 1 : c === "M" ? 0.5 : 0; };
+    var dayIn = function (days, k) { for (var i = 0; i < days.length; i++) if (days[i][0] <= k && k <= days[i][1]) return days[i]; return null; };
+
+    ydCard(box, data, function (st, h, dated) {
+      if (!dated) return;
+      var N = st.days, last = h.plus(st.date, N - 1);
+      // the regions, sunniest first
+      var regs = REG.map(function (r) {
+        var cs = [], g = 0, wet = 0, sc = 0;
+        for (var k = 1; k <= N; k++) {
+          var c = r[2].charAt(h.third(h.plus(st.date, k - 1)));
+          cs.push(c);
+          sc += score(c);
+          if (c === "G") g++;
+          if (c === "R") wet++;
+        }
+        return { name: r[0], places: r[1], cs: cs, g: g, wet: wet, sc: sc };
+      }).sort(function (a, b) { return b.sc - a.sc; });
+      var best = regs.length ? regs[0].sc : 0;
+      var sayReg = function (r) {
+        return r.g === N ? (N === 1 ? "Usually sunny" : "Every day usually sunny") : r.g ? r.g + " of " + N + " days usually sunny" :
+          r.wet * 2 > N ? "The rainy season" : "Sun and showers";
+      };
+      regsEl.innerHTML = regs.map(function (r) {
+        var top = r.g && r.sc === best && regs[regs.length - 1].sc < best; // no tag when every region ties
+        return '<div class="yd-reg' + (top ? " best" : "") + '"><p class="yd-reg-n"><b>' + escHtml(r.name) + "</b><span>" + escHtml(r.places) +
+          "</span>" + (top ? "<em>Your sunny side</em>" : "") + '</p><div class="dbd-stay-row"></div><p class="yd-reg-s">' + sayReg(r) + "</p></div>";
+      }).join("");
+      [].forEach.call(regsEl.querySelectorAll(".dbd-stay-row"), function (el, i) {
+        var r = regs[i];
+        ydRow(el, h, st.date, N, function (k, id) {
+          return { c: r.cs[k - 1] || "x", title: r.name + " · " + h.short(id) + (r.cs[k - 1] ? " · " + h.WX[r.cs[k - 1]] : "") };
+        }, { wd: i === 0, months: i === 0, max: 34 });
+      });
+
+      // what's on: the page's lines for the months of the stay, then the special days in it
+      var items = [], ms = [];
+      for (var k = 1; k <= N; k++) { var m = h.dayOf(h.plus(st.date, k - 1)).getMonth(); if (ms.indexOf(m) < 0) ms.push(m); }
+      ms.forEach(function (m) { if (EVENTS[m]) items.push(["G", "<b>In " + h.M[m] + "</b> · " + escHtml(EVENTS[m])]); });
+      SPECIAL.forEach(function (sp) {
+        if (sp[0] >= st.date && sp[0] <= last) items.push(["D", "<b>" + h.short(sp[0]) + " · " + escHtml(sp[1]) + "</b>" + (sp[2] ? " · " + escHtml(sp[2]) : "")]);
+      });
+      onEl.innerHTML = items.length ? '<p class="yd-k">What’s on</p>' + items.map(function (x) {
+        return '<span class="day-on ' + x[0] + '"><i aria-hidden="true"></i><span>' + x[1] + "</span></span>";
+      }).join("") : "";
+
+      // our tours for these dates
+      var fit = TOURS.filter(function (t) { return t[2] <= N; }).map(function (t) {
+        var cs = [], sc = 0, n = 0, g = 0;
+        for (var k = 1; k <= t[2]; k++) {
+          var day = dayIn(t[3], k), c = day && day[2] ? day[2].charAt(h.third(h.plus(st.date, k - 1))) : "";
+          cs.push(c);
+          if (c) { n++; sc += score(c); if (c === "G") g++; }
+        }
+        return { t: t, cs: cs, g: g, n: n, rank: (n ? sc / n : 0) - 0.03 * (N - t[2]) };
+      }).sort(function (a, b) { return b.rank - a.rank || a.t[0].localeCompare(b.t[0]); }).slice(0, 3);
+      listEl.innerHTML = fit.map(function (x) {
+        var L = x.t[2], own = N - L;
+        return '<li><a href="' + escHtml(base + x.t[1]) + '"><span class="yd-t">' + escHtml(x.t[0]) + '</span><span class="yd-m">' + L + " days" +
+          (own ? " + " + own + (own === 1 ? " day" : " days") + " of your own" : "") + (x.n ? " · " + x.g + " of " + x.n + " usually sunny" : "") +
+          '</span><span class="dbd-stay-row"></span><i class="yd-go" aria-hidden="true">' + "→" + "</i></a></li>";
+      }).join("");
+      [].forEach.call(listEl.querySelectorAll(".dbd-stay-row"), function (el, i) {
+        var x = fit[i];
+        ydRow(el, h, st.date, N, function (k, id) {
+          var c = k <= x.t[2] ? x.cs[k - 1] || "x" : "own";
+          return { c: c, title: h.short(id) + (c === "own" ? " · your own day" : c !== "x" ? " · " + h.WX[c] : "") };
+        }, { beads: true, max: 16 });
+      });
+      listEl.hidden = !fit.length;
+      noneEl.hidden = !!fit.length;
+      var v = h.third(st.date);
+      allA.search = "?len=" + h.lenOf(N) + "&month=" + (Math.floor(v / 3) + 1) + "&part=" + (v % 3 + 1);
+      allA.hash = "planner";
+    });
+  })();
+
   var whenOf = function (m, p) { return (p >= 0 ? THIRD[p].toLowerCase() + " " : "") + wx.months[m]; };
   // how a tour card does in month m (or with p, that part of it): the weather along its route (build.py tour_wx)
   var cardWx = function (c, m, p) {
@@ -4369,7 +4908,16 @@
       out.push("Warm wishes,\n" + s.name.trim());
       return out.join("\n\n").trim();
     };
+    // the dates go to the tour page's itinerary too ("your dates, your days"), when they change
+    var toldDate = s.date, toldDays = s.days;
+    var tellDates = function () {
+      if (s.date === toldDate && s.days === toldDays) return;
+      toldDate = s.date;
+      toldDays = s.days;
+      try { d.dispatchEvent(new CustomEvent("sb-dates", { detail: { date: s.date, days: s.days, from: "letter" } })); } catch (err) { /* old browser */ }
+    };
     var save = function () {
+      tellDates();
       try {
         sessionStorage.setItem(KEY, JSON.stringify({ s: s }));
         // the tour finder on /tours/ shows the same answers
@@ -4450,7 +4998,7 @@
     };
     var fill = function (q) {
       var k = ORDER.indexOf(q), html = "";
-      if (cal) calShut(false);   // (the arrival date's calendar, below)
+      if (calK) calK.shut(false);   // (the arrival date's calendar, below)
       qEl.textContent = Q[q];
       stepEl.textContent = k >= 0 ? (k + 1) + " of " + ORDER.length : "";
       if (q === "who") {
@@ -4695,7 +5243,7 @@
     };
     var closeFull = function (byBack) {
       if (!full || busy) return;
-      if (cal) calShut(false);
+      if (calK) calK.shut(false);
       full = false;
       open = cur = null;
       editing = false;
@@ -4738,6 +5286,22 @@
         });
       });
     }
+    // the itinerary's "Send us these dates" (its dates are in the letter already, by "sb-dates" below)
+    d.addEventListener("sb-letter", function (e) {
+      e.preventDefault();   // (heard: the itinerary needn't jump to the form)
+      if (!busy) openFull(null, true);
+    });
+    d.addEventListener("sb-dates", function (e) {
+      var x = e.detail;
+      if (!x || x.from === "letter") return;
+      s.date = x.date && x.date >= todayIso ? x.date : "";
+      if (x.days >= 1 && x.days <= MAXD) s.days = x.days;
+      if (s.date) { var v3 = whenV(); s.month = Math.floor(v3 / 3); s.part = v3 % 3; }
+      toldDate = s.date;
+      toldDays = s.days;
+      save();
+      draw();
+    });
     d.addEventListener("keydown", function (e) { if (e.key === "Escape" && full) leave(); });
     Object.keys(blanks).forEach(function (b) {
       blanks[b].addEventListener("click", function () {
@@ -4841,168 +5405,35 @@
       }
       draw("when");
     });
-    // the arrival date's calendar on computers: our own card in the site's style instead of the browser's grey one
-    // (phones keep theirs: the iPhone and Android wheels suit a thumb). The date box stays a real date field (its
-    // value, a date typed in); a click, Enter, Space or Alt+Down opens the card. Picking a day sets the field and
-    // sends it a "change", so the code above moves the slider and writes the letter. The days of the third picked
-    // on the month slider (early 1-10, mid 11-20, late 21 to the end) are tinted, so the two read as one.
-    var calOwn = function () { return !window.matchMedia("(pointer: coarse)").matches; };
-    var cal = null, calIn = null, calY = 0, calM = 0, calAt = "";
-    var DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    var WK1 = 1;   // the week starts on the visitor's own first day: Monday, or Sunday in the US and others
-    try {
-      var wkLoc = new Intl.Locale(navigator.language || "en-GB"), wkInfo = wkLoc.getWeekInfo ? wkLoc.getWeekInfo() : wkLoc.weekInfo;
-      if (wkInfo && wkInfo.firstDay) WK1 = wkInfo.firstDay % 7;
-    } catch (err) { /* Monday */ }
-    var dayOf = function (id) { var p = id.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
+    // the arrival date's calendar on computers: our own card (dateCard, shared with the tour pages' "When do you
+    // land?"). The days of the third picked on the month slider (early 1-10, mid 11-20, late 21 to the end) are
+    // tinted, so the two read as one, and with no date yet it opens on that third's first day still to come.
     var calThird = function () {   // the month (0-11) and third (0-2) on the slider, or null
       var v = whenV();
       return v === null ? null : { m: Math.floor(v / 3), p: v % 3 };
     };
-    var calBuild = function () {
-      var arrow = function (k, say, path) {
-        return '<button type="button" class="lt-cal-n" data-m="' + k + '" aria-label="' + say + '"><svg viewBox="0 0 24 24" aria-hidden="true">' +
-          '<path d="' + path + '"/></svg></button>';
-      };
-      var heads = "";
-      for (var i = 0; i < 7; i++) { var n = DAYN[(WK1 + i) % 7]; heads += '<th scope="col" aria-label="' + n + '">' + n.charAt(0) + "</th>"; }
-      cal = d.createElement("div");
-      cal.className = "lt-cal";
-      cal.setAttribute("role", "dialog");
-      cal.setAttribute("aria-modal", "true");
-      cal.setAttribute("aria-label", "Choose your arrival date");
-      cal.innerHTML = '<div class="lt-cal-h">' + arrow(-1, "Previous month", "M14.5 6l-6 6 6 6") + '<p class="lt-cal-m" aria-live="polite"></p>' +
-        arrow(1, "Next month", "M9.5 6l6 6-6 6") + "</div>" +
-        '<table class="lt-cal-g"><thead><tr>' + heads + "</tr></thead><tbody></tbody></table>" +
-        '<div class="lt-cal-f"><button type="button" class="lt-cal-x">Clear</button><button type="button" class="lt-cal-t">Today</button></div>';
-      lt.appendChild(cal);
-      cal.addEventListener("mousedown", function (e) { if (!e.target.closest("button")) e.preventDefault(); });   // (focus stays put)
-      cal.addEventListener("click", function (e) {
-        var b = e.target.closest("button");
-        if (!b || b.disabled) return;
-        if (b.classList.contains("lt-cal-d")) calPick(b.getAttribute("data-d"));
-        else if (b.classList.contains("lt-cal-x")) calPick("");
-        else if (b.classList.contains("lt-cal-t")) calPick(todayIso);
-        else {   // a month back or on: the same day of the month, or the nearest one there is (and never before today)
-          var k = +b.getAttribute("data-m"), was = dayOf(calAt).getDate(), y = calY, m = calM + k;
-          var to = new Date(y, m, Math.min(was, new Date(y, m + 1, 0).getDate()));
-          calGo(iso(to) < todayIso ? todayIso : iso(to), false);
-          if (b.disabled) cal.querySelector(".lt-cal-n[data-m='1']").focus();
-        }
-      });
-      cal.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); calShut(true); return; }   // (not the letter)
-        if (e.key === "Tab") {   // round and round inside the card
-          var f = [].slice.call(cal.querySelectorAll("button")).filter(function (x) { return !x.disabled && x.tabIndex >= 0; });
-          var i = f.indexOf(d.activeElement);
-          if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
-          return;
-        }
-        var b = e.target.closest(".lt-cal-d");
-        if (!b) return;
-        var t = dayOf(b.getAttribute("data-d")), step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
-        var col = (t.getDay() - WK1 + 7) % 7;
-        if (step) t.setDate(t.getDate() + step);
-        else if (e.key === "Home") t.setDate(t.getDate() - col);
-        else if (e.key === "End") t.setDate(t.getDate() + 6 - col);
-        else if (e.key === "PageUp" || e.key === "PageDown") {   // a month (with Shift a year) back or on
-          var k = (e.key === "PageUp" ? -1 : 1) * (e.shiftKey ? 12 : 1), was = t.getDate();
-          t = new Date(t.getFullYear(), t.getMonth() + k, 1);
-          t.setDate(Math.min(was, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate()));
-        } else return;
-        e.preventDefault();
-        calGo(iso(t) < todayIso ? todayIso : iso(t), true);
-      });
-    };
-    // the month on show, its days in six rows (so the card keeps one height), the day with the focus
-    var calDraw = function () {
-      var first = new Date(calY, calM, 1), n = new Date(calY, calM + 1, 0).getDate(), lead = (first.getDay() - WK1 + 7) % 7;
-      var th = calThird(), picked = calIn ? calIn.value : "", html = "";
-      cal.querySelector(".lt-cal-m").textContent = M[calM] + " " + calY;
-      cal.querySelector(".lt-cal-n[data-m='-1']").disabled = calY * 12 + calM <= today.getFullYear() * 12 + today.getMonth();
-      for (var c = 0; c < 42; c++) {
-        if (c % 7 === 0) html += (c ? "</tr>" : "") + "<tr>";
-        var dd = c - lead + 1;
-        if (dd < 1 || dd > n) { html += "<td></td>"; continue; }
-        var id = iso(new Date(calY, calM, dd)), part = dd <= 10 ? 0 : dd <= 20 ? 1 : 2;
-        html += '<td><button type="button" class="lt-cal-d' + (id === todayIso ? " now" : "") + (th && th.m === calM && th.p === part ? " in" : "") +
-          '" data-d="' + id + '" tabindex="' + (id === calAt ? "0" : "-1") + '" aria-pressed="' + (id === picked) + '"' + (id < todayIso ? " disabled" : "") +
-          ' aria-label="' + DAYN[new Date(calY, calM, dd).getDay()] + " " + dd + " " + M[calM] + " " + calY + (id === todayIso ? ", today" : "") + '">' + dd + "</button></td>";
-      }
-      cal.querySelector("tbody").innerHTML = html + "</tr>";
-    };
-    var calGo = function (id, focus) {   // the focus to a day, turning the month if it's in another
-      var t = dayOf(id);
-      calAt = id;
-      calY = t.getFullYear();
-      calM = t.getMonth();
-      calDraw();
-      var b = cal.querySelector(".lt-cal-d[data-d='" + id + "']");
-      if (b && focus) b.focus({ preventScroll: true });
-    };
-    // under the date box, or above it when there is no room below; kept on the screen
-    var calPlace = function () {
-      var r = calIn.getBoundingClientRect(), w = cal.offsetWidth, h = cal.offsetHeight;
-      var vw = d.documentElement.clientWidth, vh = window.innerHeight, below = vh - r.bottom - 20, above = r.top - 20;
-      var up = below < h && above > below;
-      cal.style.left = Math.max(16, Math.min(r.left, vw - w - 16)) + "px";
-      cal.style.top = (up ? Math.max(12, r.top - 8 - h) : Math.max(12, Math.min(r.bottom + 8, vh - h - 12))) + "px";
-      cal.classList.toggle("up", up);
-    };
-    var calOpen = function (input) {
-      if (!cal) calBuild();
-      calIn = input;
-      // it opens on the date picked, else on the month picked on the slider (its third's first day still to come),
-      // else on today
-      var at = input.value && input.value >= todayIso ? input.value : "", th = calThird();
-      if (!at && th) {
-        var y = today.getFullYear() + (th.m < today.getMonth() ? 1 : 0);
-        at = iso(new Date(y, th.m, th.p * 10 + 1));
-        if (at < todayIso) at = todayIso;
-      }
-      calGo(at || todayIso, false);
-      input.setAttribute("aria-haspopup", "dialog");
-      input.setAttribute("aria-expanded", "true");
-      cal.classList.add("on");
-      calPlace();
-      var b = cal.querySelector(".lt-cal-d[data-d='" + calAt + "']");
-      if (b) b.focus({ preventScroll: true });
-      d.addEventListener("pointerdown", calOut, true);
-      window.addEventListener("scroll", calShut, true);
-      window.addEventListener("resize", calShut);
-    };
-    // closed: by Esc or a pick (the focus back to the date box), a click outside it, a scroll or a resize
-    var calShut = function (back) {
-      if (!cal || !cal.classList.contains("on")) return;
-      cal.classList.remove("on");
-      d.removeEventListener("pointerdown", calOut, true);
-      window.removeEventListener("scroll", calShut, true);
-      window.removeEventListener("resize", calShut);
-      if (!calIn) return;
-      calIn.setAttribute("aria-expanded", "false");
-      if (back === true && calIn.isConnected) calIn.focus({ preventScroll: true });
-    };
-    var calOut = function (e) {
-      var box = calIn && calIn.closest(".lt-dt");
-      if (!cal.contains(e.target) && !(box && box.contains(e.target))) calShut(false);   // (the box itself: its click closes it)
-    };
-    var calPick = function (id) {
-      if (calIn && calIn.isConnected) {
-        calIn.value = id;
-        calIn.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-      calShut(true);
-    };
+    var calK = dateCard({ host: lt, months: M, label: "Choose your arrival date",
+      tint: function (id) {
+        var th = calThird(), p = id.split("-"), dd = +p[2];
+        return !!th && +p[1] - 1 === th.m && (dd <= 10 ? 0 : dd <= 20 ? 1 : 2) === th.p;
+      },
+      start: function () {
+        var th = calThird();
+        if (!th) return "";
+        var at = iso(new Date(today.getFullYear() + (th.m < today.getMonth() ? 1 : 0), th.m, th.p * 10 + 1));
+        return at < todayIso ? todayIso : at;
+      } });
+    var calOwn = calK.own;
     pane.addEventListener("mousedown", function (e) { if (e.target.type === "date" && calOwn()) e.preventDefault(); });
     pane.addEventListener("click", function (e) {
       if (e.target.type !== "date" || !calOwn()) return;
       e.preventDefault();
-      if (cal && cal.classList.contains("on") && calIn === e.target) calShut(true);
-      else calOpen(e.target);
+      if (calK.isOpenFor(e.target)) calK.shut(true);
+      else calK.open(e.target);
     });
     pane.addEventListener("keydown", function (e) {
       if (e.target.type !== "date" || !calOwn()) return;
-      if (e.key === "Enter" || e.key === " " || e.key === "F4" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); calOpen(e.target); }
+      if (e.key === "Enter" || e.key === " " || e.key === "F4" || (e.altKey && e.key === "ArrowDown")) { e.preventDefault(); calK.open(e.target); }
     });
     pane.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || e.target.tagName === "TEXTAREA" || e.target.tagName === "BUTTON") return;
