@@ -1528,6 +1528,7 @@
   function loading(text) { main.replaceChildren(h('div.page', h('p.loading', text || 'Loading…'))); }
   function setEditor(ed) { S.editor = ed; refreshSaveBar(); }
   function refreshSaveBar() {
+    if (!saveBar) return; // the address changed while the panel was still opening (no page shell yet)
     const d = !!(S.editor && S.editor.isDirty());
     saveBar.hidden = !d;
     document.body.classList.toggle('has-savebar', d);
