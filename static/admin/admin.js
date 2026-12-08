@@ -2645,7 +2645,8 @@
     const all = bookedTrips(), n = all.filter(toThank).length;
     return n ? n + ' to thank' : plural(all.length, 'trip');
   };
-  const pdfPill = it => (!it.has_pdf ? h('span.inq-pill', it.put_away ? 'Put away' : 'No itinerary yet')
+  // (a finished trip without an itinerary, such as a card for a past guest, needs no pill: it won't get one now)
+  const pdfPill = it => (!it.has_pdf ? (it.put_away ? h('span.inq-pill', 'Put away') : tripPhase(it) === 'done' ? null : h('span.inq-pill', 'No itinerary yet'))
     : !it.active ? h('span.inq-pill', 'Itinerary link off')
     : it.opens ? h('span.inq-pill.replied', 'Itinerary opened') : h('span.inq-pill', 'Itinerary not opened'));
   const thanksPill = it => (it.thanks_sent ? h('span.inq-pill.booked', 'Thanked')
@@ -3129,11 +3130,58 @@
     });
     const newCard = h('section.card.tr-new-card', { hidden: !(trip.form || !bookedTrips().length) },
       h('div.card-head', h('h2', 'New client trip'), h('p.card-help', 'For a client who didn’t write through the website. For one who did, send the itinerary from their inquiry and mark it Booked: their details come with it.')), form);
-    const newBtn = h('button.btn.gold', { type: 'button', onclick: () => {
-      trip.form = newCard.hidden;
+
+    // ---- a thank-you card for a past guest (who travelled before Client trips was here): only their names and
+    // dates, then straight to the card. The card still needs a trip behind it, for its link, photos and counts;
+    // the dates put it with the finished trips.
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    const yesterday = isoDay(y);
+    const pf = tripFields({});
+    pf.from.max = pf.to.max = yesterday;
+    pf.client.placeholder = 'For example: Anna & Tom';
+    const pmsg = h('span.muted.small');
+    const pmake = h('button.btn.gold', { type: 'submit' }, icon('heart'), 'Make the card');
+    // (novalidate: our own words below, not the browser's "Value must be 12/07/2026 or earlier")
+    const pform = h('form.tr-new', { novalidate: true },
+      h('div.fields',
+        tf('Guest names', pf.client, 'On their card and their page.'),
+        tf('WhatsApp number', pf.phone, 'Not a must. For the Send on WhatsApp button; they never see it.'),
+        tf('First day of their trip', pf.from), tf('Last day', pf.to)),
+      h('div.field.tr-make', pmake, pmsg));
+    pform.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const v = { client: pf.client.value.trim(), phone: pf.phone.value.trim(), from: pf.from.value, to: pf.to.value };
+      if (!v.client) { toast('Write the guest names first.', { bad: true }); pf.client.focus(); return; }
+      if (!v.from || !v.to) { toast('Add the first and last day of their trip: they put the card with the finished trips.', { bad: true }); (v.from ? pf.to : pf.from).focus(); return; }
+      if (datesWrong(v)) { pf.to.focus(); return; }
+      if (v.to > yesterday) { toast('Their trip isn’t over yet. This is for guests who have been and gone; for a trip that’s still to come, use “New client trip”.', { bad: true }); pf.to.focus(); return; }
+      pmake.disabled = true;
+      pmsg.textContent = 'Making the card…';
+      try {
+        const r = await inqApi('POST', '/api/trips', '', v);
+        trip.items.unshift(r.item);
+        trip.past = false;
+        location.hash = '#/trips/' + r.item.id + '/thanks';
+      } catch (e) {
+        pmake.disabled = false;
+        pmsg.textContent = '';
+        toast(e.message, { bad: true });
+      }
+    });
+    const pastCard = h('section.card.tr-new-card', { hidden: !trip.past },
+      h('div.card-head', h('h2', 'Card for a past guest'), h('p.card-help', 'For guests who travelled before Client trips was here. Only their names and dates: you go straight to the card, and they are kept with the finished trips.')), pform);
+
+    // one of the two forms at a time
+    const openForm = which => {
+      trip.form = which === 'new' && newCard.hidden;
+      trip.past = which === 'past' && pastCard.hidden;
       newCard.hidden = !trip.form;
-      if (trip.form) { newCard.scrollIntoView({ block: 'nearest' }); f.client.focus(); }
-    } }, icon('plus'), 'New client trip');
+      pastCard.hidden = !trip.past;
+      const [card, first] = trip.form ? [newCard, f.client] : trip.past ? [pastCard, pf.client] : [];
+      if (card) { card.scrollIntoView({ block: 'nearest' }); first.focus(); }
+    };
+    const newBtn = h('button.btn.gold', { type: 'button', onclick: () => openForm('new') }, icon('plus'), 'New client trip');
+    const pastBtn = h('button.btn', { type: 'button', onclick: () => openForm('past') }, icon('heart'), 'Card for a past guest');
 
     // ---- every trip, by where it is
     const q = h('input.search', { type: 'search', placeholder: 'Search names and tours…' });
@@ -3177,7 +3225,8 @@
     main.replaceChildren(page('Website', 'Client trips', lead,
       trip.on ? null : tripsBlocked({ setup: 'kv' }),
       newCard,
-      h('div.list-bar', chips, h('div.inq-tools', bookedTrips().length > 6 ? q : null, newBtn)),
+      pastCard,
+      h('div.list-bar', chips, h('div.inq-tools.tr-tools', bookedTrips().length > 6 ? q : null, pastBtn, newBtn)),
       list,
       space));
     growAll(main);
@@ -3341,7 +3390,8 @@
       } catch (e) { toast(e.message, { bad: true }); }
     };
 
-    const cards = ph === 'done' ? [thanksCard(), pdfCard()] : [pdfCard(), thanksCard()];
+    // a finished trip that never had an itinerary (a card for a past guest) shows only the card
+    const cards = ph === 'done' ? [thanksCard(), it.has_pdf || it.put_away ? pdfCard() : null].filter(Boolean) : [pdfCard(), thanksCard()];
     main.replaceChildren(page(back, tripName(it), [it.tour, tripDates(it), phaseText(it)].filter(Boolean).join(' · '),
       it.put_away ? h('div.note', h('b', 'Put away ' + whenText(it.put_away) + '. '), 'The PDF and photos were deleted to free space; the details and the card’s words are kept.') : null,
       cards,
@@ -3784,6 +3834,10 @@
           const o = payload();
           Object.assign(it, (await inqApi('PATCH', '/api/trips/thanks', '', { id: it.id, thanks: o })).item);
           snap = JSON.stringify(o);
+          // a trip without a tour (such as a card for a past guest) takes the card's, so the list shows it
+          if (!it.tour && o.tour) {
+            try { Object.assign(it, (await inqApi('PATCH', '/api/trips', '', { id: it.id, tour: o.tour })).item); } catch (e) { console.warn(e); }
+          }
           try {
             const pic = await makeBlob('phone', 720, 0.86);
             Object.assign(it, (await tripSend('/api/trips/card', '?id=' + it.id, pic.blob, null, null, 'image/jpeg')).item);

@@ -593,6 +593,8 @@ body.has-savebar .toasts { bottom: 92px; }
 .tr-drop-text { font: 700 15px/1.35 var(--ui); overflow-wrap: anywhere; }
 .tr-drop small { color: var(--muted); font-size: 12.5px; }
 .tr-make { flex-direction: row; align-items: center; gap: 14px; align-self: end; }
+/* the list's search and its two buttons (a new trip, a card for a past guest) wrap rather than run off the side */
+.tr-tools { flex-wrap: wrap; }
 .tr-progress { height: 6px; margin-top: 16px; border-radius: 99px; background: #edf1f5; overflow: hidden; }
 .tr-progress i { display: block; width: 0; height: 100%; background: var(--sky); transition: width .2s; }
 .tr-ready { border-color: var(--sky); background: #f3fafd; }
@@ -613,6 +615,8 @@ body.has-savebar .toasts { bottom: 92px; }
   .tr-make { align-self: stretch; }
   .tr-make .btn { flex: 1; }
   .tr-link .btn { flex: 1 1 auto; }
+  .tr-tools .search { flex-basis: 100%; max-width: none; }
+  .tr-tools .btn { flex: 1 1 auto; }
 }
 
 /* live or not (tours and pages; build.py is_draft): a green dot = live on the website, a red one = not live yet.
