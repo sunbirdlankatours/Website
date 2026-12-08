@@ -737,6 +737,7 @@
   }
 
   function toast(text, opts = {}) {
+    if (opts.bad) S.lastBad = String(text); // (sbAdmin says why something wasn't saved)
     const box = document.querySelector('.toasts');
     const el = h('div.toast' + (opts.bad ? '.bad' : ''), h('span', text));
     if (opts.link) el.append(h('a', { href: opts.link[1], target: opts.link[2] ? '_blank' : null }, opts.link[0]));
@@ -1686,6 +1687,7 @@
         if (on && !local) toast('“' + label + '” goes live in about a minute.');
       }
     };
+    ed.apply = t => { ed.raw = false; build(t); draw(); refreshSaveBar(); }; // (sbAdmin: a changed text, as if typed)
     ed.remove = async () => {
       const label = col.label(docMeta0(ed.current())) || slug;
       if (!await confirmBox('Delete “' + label + '”?', 'The page will be removed from the website. Its photos stay in the photo library.', 'Delete ' + col.one, true)) return;
@@ -1841,6 +1843,8 @@
       saveBarText.textContent = 'You have unsaved changes';
       refreshSaveBar();
     };
+    ed.model = () => model; // (sbAdmin changes the rows, then redraws)
+    ed.redraw = () => { draw(); refreshSaveBar(); };
     const list = h('div.rows');
     const draw = () => {
       const rows = model.rows;
@@ -1905,6 +1909,8 @@
       saveBarText.textContent = 'You have unsaved changes';
       refreshSaveBar();
     };
+    ed.lines = () => lines; // (sbAdmin changes values, then redraws)
+    ed.redraw = () => { draw(); refreshSaveBar(); };
     const body = h('div');
     const LABELS = { web3forms_key: 'Enquiry form key (web3forms)', inquiry_api: 'Inquiry box address (Cloudflare)', tawk_chat: 'Live chat (tawk.to)', chat_box: 'Our own chat box (on / off)',google_tag: 'Google tag (analytics)', phone_link: 'Phone (for the call link)', phone2: 'Second phone', phone2_link: 'Second phone (for the call link)', whatsapp: 'WhatsApp number', email2: 'Second email', admin_repo: 'GitHub repository', admin_branch: 'GitHub branch', tripadvisor_rating: 'Tripadvisor score (like 4.9)', tripadvisor_reviews: 'Number of Tripadvisor reviews', google_review: 'Google review link (for thank-you cards)' };
     const draw = () => {
@@ -1960,6 +1966,7 @@
     const ta = h('textarea.raw.grow', { value: text, spellcheck: false });
     ta.addEventListener('input', () => { ed.cur = ta.value; autoGrow(ta); changedSoon(); });
     ed.isDirty = () => ed.cur !== ed.orig;
+    ed.apply = t => { ta.value = ed.cur = t; autoGrow(ta); refreshSaveBar(); }; // (sbAdmin)
     ed.discard = async () => {
       if (!await confirmBox('Discard your changes?', 'The file goes back to how it was.', 'Discard changes', true)) return;
       ta.value = ed.cur = ed.orig; autoGrow(ta); refreshSaveBar();
@@ -2266,6 +2273,7 @@
         toast('Marked ' + statusName(s, it).toLowerCase());
       } catch (e) { toast(e.message, { bad: true }); }
     };
+    inqOpen = { id: it.id, setStatusTo }; // (sbAdmin.inquiries.status)
     const seg = h('div.seg');
     const drawStatus = () => seg.replaceChildren(...INQ_STATUS.map(([k]) => h('button' + (it.status === k ? '.on.' + k : ''),
       { type: 'button', 'aria-pressed': it.status === k ? 'true' : 'false', onclick: () => setStatusTo(k) }, statusName(k, it))));
@@ -2483,6 +2491,7 @@
     const nEmail = h('input', { type: 'email', autocomplete: 'off' });
     const nPass = h('input', { type: 'text', autocomplete: 'off' });
     const addBtn = h('button.btn.gold.sm', { type: 'submit' }, icon('plus'), 'Add to the team');
+    teamOpen = { fill: (name, email) => { nName.value = name || ''; nEmail.value = email || ''; nPass.scrollIntoView({ block: 'center' }); nPass.focus(); } };
     const addForm = h('form.fields', field('Name', nName), field('Email', nEmail),
       field('A password for them', nPass, '8 characters or more. Tell it to them yourself, for example on WhatsApp. They can change it on this page.'),
       h('div.field.wide.inq-login-bar', addBtn));
@@ -4084,6 +4093,639 @@
     },
   };
 
+  // ---- sbAdmin: everything the panel does, one call each, for Claude in the browser (the steps are in
+  // .claude/skills/sunbird-admin, kept on the team's computer). It works with the sign-in of whoever is signed in
+  // here, through the panel's own screens and calls. Website changes are filled in on screen and saved only with
+  // save: true or sbAdmin.save(). Anything that can't be undone (deleting, putting away) answers { ask } first and
+  // happens only when called again with { yes: true }, after the user said yes. sbAdmin.help() lists the calls.
+  let inqOpen = null, teamOpen = null;
+  const sbOk = o => Object.assign({ ok: true }, o);
+  const sbNo = why => ({ ok: false, why });
+  const sbAsk = what => ({ ok: false, ask: what, then: 'Ask the user in chat. Only after they say yes, call it again with { yes: true }.' });
+  const sbBad = fallback => { const w = S.lastBad || fallback; S.lastBad = ''; return w; };
+  const sbDirty = () => !!(S.editor && S.editor.isDirty());
+  const sbBusy = () => sbNo('The screen open now (' + location.hash + ') has unsaved changes. Ask the user to save or discard them first (sbAdmin.save() / sbAdmin.discard()).');
+  const sbIn = () => (inqAuth.token ? null : tyNotIn);
+  const sbDay = iso => String(iso || '').slice(0, 10);
+  const sbDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+  // opens a screen the way a click would and waits until it's drawn; keep: leave it as it is when it's open already
+  async function sbGo(hash, keep) {
+    if (keep && location.hash === hash && S.editor) return null;
+    if (sbDirty()) return sbBusy();
+    if (location.hash !== hash) location.hash = hash; // (its hashchange then finds it drawn already)
+    lastHash = location.hash;
+    inqOpen = teamOpen = null;
+    S.lastBad = '';
+    await route();
+    return null;
+  }
+  // draws the screen again after a change, if it's the one open (and has nothing unsaved)
+  const sbRefresh = async hash => { if (hash && location.hash === hash && !sbDirty()) { lastHash = hash; await route(); } };
+
+  async function sbSite() {
+    if (!S.be) return sbNo('The admin isn’t open yet: ask the user to sign in.');
+    if (S.siteError) return sbNo(S.siteError);
+    await S.ready;
+    return null;
+  }
+
+  async function sbSave(why) {
+    const ed = S.editor;
+    if (/^#\/trips\/(past-guest|\d+\/thanks)$/.test(location.hash) && ed) return sbCards.save();
+    if (!ed) return sbNo('Nothing is open to save.');
+    if (!ed.isDirty()) return sbOk({ saved: false, note: 'Nothing to save: it is as it was.' });
+    S.lastBad = '';
+    let r;
+    try { r = await ed.save(why); } catch (e) { return sbNo(e.message); }
+    if (r === false || ed.isDirty()) return sbNo(sbBad('Not saved.'));
+    return sbOk({ saved: true, note: S.be && S.be.mode === 'local' ? 'Saved in the files on this computer.' : 'Saved. Website changes are live in about a minute.' });
+  }
+
+  // after a fill: say what changed, and save it when asked to
+  async function sbAfter(r, save, why) {
+    const out = sbOk({ changed: r.changed, warnings: r.warnings, open: location.hash });
+    if (!r.changed.length) return Object.assign(out, { note: 'Nothing was changed.' });
+    if (!save) return Object.assign(out, { saved: false, note: 'Filled in on screen, not saved yet. sbAdmin.save() saves it.' });
+    const s = await sbSave(why);
+    return s.ok ? Object.assign(out, { saved: s.saved, note: s.note }) : Object.assign(s, { changed: r.changed, warnings: r.warnings });
+  }
+
+  // replace: [old, new] or [[old, new], …]; each old text must be there exactly once
+  function sbReplace(t, pairs, changed, warnings) {
+    const list = !pairs ? [] : Array.isArray(pairs[0]) ? pairs : [pairs];
+    for (const [a0, b] of list) {
+      const a = String(a0 || '');
+      const n = a ? t.split(a).length - 1 : 0;
+      if (n !== 1) { warnings.push('“' + a.slice(0, 50) + '” is ' + (n ? 'there ' + n + ' times' : 'not there') + ', so it wasn’t replaced: give more of the words around it.'); continue; }
+      t = t.replace(a, () => String(b == null ? '' : b));
+      changed.push('text');
+    }
+    return t;
+  }
+  const sbPhotoOk = v => !v || /^https?:/.test(v) || S.byPath.has('static' + v);
+
+  // a page's file with changed fields, body, replacements and live state
+  function sbChangeDoc(col, text, ch) {
+    const changed = [], warnings = [];
+    const doc = parseDoc(text);
+    const known = new Set(col.fields.map(f => f[0]));
+    doc.entries.forEach(e => { if (e.key && e.key !== 'draft') known.add(e.key); });
+    Object.entries(ch.fields || {}).forEach(([k, v]) => {
+      if (k === 'draft') { warnings.push('Use live: true / false to publish it or take it off.'); return; }
+      if (!known.has(k)) { warnings.push('There is no field “' + k + '”. Fields: ' + [...known].join(', ')); return; }
+      const spec = col.fields.find(f => f[0] === k) || [];
+      if (spec[2] === 'photo' && !sbPhotoOk(v)) { warnings.push(k + ': there is no photo ' + v + ' on the website (sbAdmin.photos.find). Left as it was.'); return; }
+      if (spec[2] === 'select' && !spec[4].some(o => o[0] === v)) { warnings.push(k + ' is one of: ' + spec[4].map(o => o[0]).join(', ') + '. Left as it was.'); return; }
+      fmSet(doc, k, Array.isArray(v) ? v.map(String) : spec[2] === 'number' && /^-?\d+$/.test(String(v).trim()) ? Number(v) : String(v == null ? '' : v));
+      changed.push(k);
+    });
+    let why;
+    if (ch.live != null) {
+      if (!col.drafts) warnings.push(col.title + ' are always live: there is nothing to publish.');
+      else if (isDraft(docMeta0(text)) === !!ch.live) {
+        fmSet(doc, 'draft', ch.live ? 'false' : 'true');
+        changed.push(ch.live ? 'published' : 'taken off the website');
+        why = ch.live ? 'Publish ' : 'Take off the website: ';
+      }
+    }
+    let body = doc.body;
+    if (ch.body != null) { body = String(ch.body); changed.push('body'); }
+    const t = sbReplace(serializeDoc(doc, body), ch.replace, changed, warnings);
+    return { text: t, changed, warnings, why };
+  }
+
+  const sbRows = t => String(t || '').replace(/\s+$/, '').split('\n').filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.split('|').map(c => c.trim()));
+  const sbRowObj = (L, r, i) => { const o = { n: i + 1 }; L.cols.forEach((c, ci) => { if (r[ci]) o[c[0]] = r[ci]; }); return o; };
+  function sbCells(L, row, cells, out) {
+    Object.entries(row).forEach(([k, v]) => {
+      const ci = L.cols.findIndex(c => c[0] === k);
+      if (ci < 0) { out.warnings.push('There is no “' + k + '”. Columns: ' + L.cols.map(c => c[0]).join(', ')); return; }
+      const c = L.cols[ci];
+      v = String(v == null ? '' : v);
+      if (c[2] === 'select' && v && !c[3].some(o => o[0] === v)) { out.warnings.push(k + ' is one of: ' + c[3].map(o => o[0]).join(', ') + '. Left as it was.'); return; }
+      if (c[2] === 'photo' && !sbPhotoOk(v)) { out.warnings.push(k + ': there is no photo ' + v + ' on the website. Left as it was.'); return; }
+      cells[ci] = v;
+      out.changed.push(k);
+    });
+  }
+  async function sbListDo(key, o, fn) {
+    const L = LISTS[key];
+    if (!L) return sbNo('Lists: ' + Object.keys(LISTS).join(', '));
+    const no = await sbSite(); if (no) return no;
+    const stop = await sbGo('#/list/' + key, true); if (stop) return stop;
+    const ed = S.editor;
+    if (!ed || !ed.model) return sbNo('The list didn’t open.');
+    const out = { changed: [], warnings: [] };
+    fn(L, ed.model().rows, out);
+    if (out.fail) return sbNo(out.fail);
+    if (out.changed.length) ed.redraw();
+    return sbAfter(out, o && o.save);
+  }
+
+  const SB_TECH = { inquiry_api: 'the admin and the inquiry box', admin_repo: 'saving the website', admin_branch: 'saving the website',
+    web3forms_key: 'the enquiry form', google_tag: 'Google Analytics and Ads', tawk_chat: 'the live chat' };
+  const SB_FILES = { menu: 'content/menu.txt', redirects: 'content/redirects.txt', credits: 'content/data/photo-credits.txt' };
+  const sbInqStatus = s => { const k = String(s || '').toLowerCase(); const f = INQ_STATUS.find(([a, b]) => a === k || b.toLowerCase() === k); return f ? f[0] : null; };
+  async function sbInq(id) {
+    const no = sbIn(); if (no) return [no];
+    try {
+      if (!inq.items) await loadInquiries();
+      if (id != null && !inq.items.some(x => x.id === Number(id))) await loadInquiries();
+    } catch (e) { return [sbNo(e.message)]; }
+    if (id == null) return [null];
+    const it = inq.items.find(x => x.id === Number(id));
+    return it ? [null, it] : [sbNo('No inquiry ' + id + '. sbAdmin.inquiries.list() gives them.')];
+  }
+  const SB_TRIP = ['client', 'phone', 'email', 'country', 'tour', 'from', 'to', 'people', 'title', 'note'];
+  async function sbTrip(id) {
+    const no = sbIn(); if (no) return [no];
+    try { if (!trip.items || (id != null && !trip.items.some(x => x.id === Number(id)))) await loadTrips(); } catch (e) { return [sbNo(e.message)]; }
+    if (id == null) return [null];
+    const it = trip.items.find(x => x.id === Number(id));
+    return it ? [null, it] : [sbNo('No client trip ' + id + '. sbAdmin.trips.list() gives them.')];
+  }
+  function sbTripVals(ch, warnings) {
+    const v = {};
+    Object.entries(ch || {}).forEach(([k, x]) => {
+      if (!SB_TRIP.includes(k)) { warnings.push('Trips have no “' + k + '”: they have ' + SB_TRIP.join(', ')); return; }
+      if ((k === 'from' || k === 'to') && x && !sbDate(x)) { warnings.push(k + ' must look like 2026-09-14: left as it was.'); return; }
+      v[k] = String(x == null ? '' : x).trim();
+    });
+    return v;
+  }
+  const sbTripOut = it => ({
+    id: it.id, client: it.client || '', tour: it.tour || '', from: it.from || '', to: it.to || '', phase: tripPhase(it), people: it.people || '',
+    phone: it.phone || '', email: it.email || '', country: it.country || '', title: it.title || '', note: it.note || '', inquiry: it.inquiry || null,
+    itinerary: it.has_pdf ? { link: it.link, on: !!it.active, file: it.file_name || '', opened: it.opens || 0 } : it.put_away ? 'put away' : 'none yet',
+    card: it.thanks ? { page: it.thanks_link, sent: !!it.thanks_sent, up: !!it.thanks_on } : 'none yet', open: '#/trips/' + it.id,
+  });
+  async function sbTripDo(id, fn, done) {
+    const [no, it] = await sbTrip(id); if (no) return no;
+    try { Object.assign(it, (await fn(it)).item); } catch (e) { return sbNo(e.message); }
+    await sbRefresh('#/trips/' + it.id);
+    return sbOk(done);
+  }
+  async function sbPlan(id) {
+    const no = sbIn(); if (no) return [no];
+    try { if (!plan.items) await loadPlanner(); } catch (e) { return [sbNo(e.message)]; }
+    if (id == null) return [null];
+    const it = plan.items.find(x => x.id === Number(id));
+    return it ? [null, it] : [sbNo('No planner item ' + id + '. sbAdmin.planner.list() gives them.')];
+  }
+  const sbPlanName = it => it.data.tour_name || it.data.name || it.data.title || 'Untitled';
+  const sbPlanAt = it => (it.kind === 'tour' ? '#/planner/tour/' + it.id : '#/planner/reference');
+
+  const SB_HELP = [
+    'All calls are awaited. Answers: { ok: true, … }, { ok: false, why } or { ok: false, ask } (ask the user, then call again with { yes: true }).',
+    'find(words) · open("#/…") · save() · discard()',
+    'site.list(kind, words?) · site.read(kind, slug, { body: false }?) · site.edit(kind, slug, { fields: {…}, body, replace: [[old, new]], live: true|false, save: true })',
+    'site.add(kind, title, { fields, body, live, save }) · site.remove(kind, slug, { yes })   kinds: ' + Object.keys(COLS).join(', ') + ' (add: tours, destinations, posts)',
+    'lists.read(list) · lists.add(list, row, { n, save }) · lists.edit(list, n, changes, { save }) · lists.move(list, n, to, { save }) · lists.remove(list, n, { yes })   lists: ' + Object.keys(LISTS).join(', '),
+    'settings.read() · settings.edit({ key: value }, { save, yes })   files.read(name) · files.edit(name, { text | replace, save })   files: ' + Object.keys(SB_FILES).join(', '),
+    'photos.find(words) · photos.remove("/img/…", { yes })   (new photos: the user drops them on open("#/photos/tours"))',
+    'inquiries.list({ status, q, limit }) · inquiries.read(id) · inquiries.status(id, new|replied|booked|closed) · inquiries.note(id, text) · inquiries.remove(id, { yes })',
+    'trips.list(all|coming|touring|done|thank, words?) · trips.read(id) · trips.add({ client, phone, email, country, tour, from, to, people, title, note }) · trips.edit(id, { … })',
+    'trips.link(id, on) · trips.page(id, on) · trips.thanked(id, sent) · trips.putAway(id, { yes }) · trips.remove(id, { yes })   cards.list / cards.fill / cards.save: thank-you cards',
+    'planner.list(tour|note) · planner.read(id) · planner.add(tour|note, data) · planner.edit(id, changes) · planner.remove(id, { yes })',
+    'team.list() · team.add(name, email) (the user types the password) · team.remove(id, { yes }) · stats(from?, to?)',
+  ];
+
+  window.sbAdmin = {
+    help: () => SB_HELP,
+    cards: window.sbCards,
+
+    async find(words) {
+      const s = String(words || '').toLowerCase().trim();
+      if (!s) return sbNo('Give some words to look for.');
+      const hits = [];
+      if (!(await sbSite())) {
+        Object.keys(COLS).forEach(kind => filesIn(COLS[kind].dir).filter(f => f.path.endsWith('.md')).forEach(f => {
+          const name = COLS[kind].label(docMeta(f.path)) || stem(f.path);
+          if ((name + ' ' + stem(f.path)).toLowerCase().includes(s)) hits.push({ area: 'site', kind, slug: stem(f.path), name });
+        }));
+        Object.keys(LISTS).forEach(key => sbRows(textOf(LISTS[key].path)).forEach((r, i) => {
+          if (String(r[0] || '').toLowerCase().includes(s)) hits.push({ area: 'lists', list: key, n: i + 1, name: r[0] });
+        }));
+      }
+      if (inqAuth.token) {
+        await Promise.all([inq.items || loadInquiries().catch(() => {}), trip.items || loadTrips().catch(() => {}), plan.items || loadPlanner().catch(() => {})]);
+        (inq.items || []).forEach(it => { if ([it.name, it.email].join(' ').toLowerCase().includes(s)) hits.push({ area: 'inquiries', id: it.id, name: it.name, status: it.status, date: sbDay(it.created) }); });
+        (trip.items || []).forEach(t => { if ([t.client, t.tour].join(' ').toLowerCase().includes(s)) hits.push({ area: 'trips', id: t.id, name: tripName(t), tour: t.tour || '', from: t.from || '' }); });
+        (plan.items || []).forEach(it => { if (sbPlanName(it).toLowerCase().includes(s)) hits.push({ area: 'planner', id: it.id, kind: it.kind, name: sbPlanName(it) }); });
+      }
+      return sbOk({ hits: hits.slice(0, 25), more: hits.length > 25 ? hits.length - 25 : 0 });
+    },
+
+    async open(where) {
+      if (!/^#\//.test(where || '')) return sbNo('Give a screen, like "#/trips/12" or "#/c/tours/ella-train".');
+      return (await sbGo(where)) || sbOk({ open: location.hash });
+    },
+    save: () => sbSave(),
+    async discard() {
+      const ed = S.editor;
+      if (!ed || !ed.isDirty()) return sbOk({ note: 'Nothing unsaved.' });
+      const back = ed.isNew && ed.key ? '#/c/' + ed.key : location.hash;
+      setEditor(null);
+      if (location.hash !== back) location.hash = back;
+      lastHash = location.hash;
+      await route();
+      return sbOk({ note: 'The unsaved changes are gone.' });
+    },
+
+    // ---- website pages: tours, destinations, categories, pages, blog posts (saving = live in about a minute)
+    site: {
+      async list(kind, words) {
+        const col = COLS[kind]; if (!col) return sbNo('kind is one of: ' + Object.keys(COLS).join(', '));
+        const no = await sbSite(); if (no) return no;
+        const s = String(words || '').toLowerCase();
+        const items = filesIn(col.dir).filter(f => f.path.endsWith('.md')).map(f => {
+          const m = docMeta(f.path), slug = stem(f.path);
+          return { slug, name: col.label(m) || slug, live: !col.drafts || !isDraft(m), sub: col.sub(m) || '' };
+        }).filter(x => !s || (x.name + ' ' + x.slug).toLowerCase().includes(s));
+        return sbOk({ kind, items });
+      },
+      async read(kind, slug, o = {}) {
+        const col = COLS[kind]; if (!col) return sbNo('kind is one of: ' + Object.keys(COLS).join(', '));
+        const no = await sbSite(); if (no) return no;
+        const path = col.dir + slug + '.md';
+        const where = '#/c/' + kind + '/' + encodeURIComponent(slug);
+        const open = location.hash === where && S.editor && S.editor.current;
+        if (!open && !S.byPath.has(path)) return sbNo('No ' + col.one + ' “' + slug + '”. sbAdmin.site.list("' + kind + '") gives them.');
+        const d = parseDoc(open ? S.editor.current() : await getText(path));
+        const fields = {};
+        d.entries.forEach(e => { if (e.key) fields[e.key] = e.isList ? e.items : e.value; });
+        return sbOk({ kind, slug, live: !col.drafts || !isDraft(fields), url: col.url(fields, slug) || '', fields, body: o.body === false ? undefined : d.body, open: where, unsaved: open ? sbDirty() : false });
+      },
+      async edit(kind, slug, ch = {}) {
+        const col = COLS[kind]; if (!col) return sbNo('kind is one of: ' + Object.keys(COLS).join(', '));
+        const no = await sbSite(); if (no) return no;
+        const where = '#/c/' + kind + '/' + encodeURIComponent(slug);
+        const fresh = location.hash === where && S.editor && S.editor.isNew;
+        if (!fresh && !S.byPath.has(col.dir + slug + '.md')) return sbNo('No ' + col.one + ' “' + slug + '”. sbAdmin.site.list("' + kind + '") gives them.');
+        const stop = await sbGo(where, true); if (stop) return stop;
+        const ed = S.editor;
+        if (!ed || !ed.apply) return sbNo('The ' + col.one + ' didn’t open.');
+        const r = sbChangeDoc(col, ed.current(), ch);
+        if (r.changed.length) ed.apply(r.text);
+        return sbAfter(r, ch.save, r.why);
+      },
+      async add(kind, title, ch = {}) {
+        const col = COLS[kind]; if (!col) return sbNo('kind is one of: ' + Object.keys(COLS).join(', '));
+        if (!col.canAdd || !col.template) return sbNo('New ' + col.title.toLowerCase() + ' can’t be added here (only tours, destinations and blog posts).');
+        const no = await sbSite(); if (no) return no;
+        if (sbDirty()) return sbBusy();
+        title = String(title || '').trim();
+        if (!title) return sbNo('Give it a title.');
+        const today = new Date().toISOString().slice(0, 10);
+        let slug = slugify(title) || col.one;
+        if (kind === 'posts') slug = slug.slice(0, 60);
+        const fileSlug = kind === 'posts' ? today + '-' + slug : slug;
+        if (S.byPath.has(col.dir + fileSlug + '.md')) return sbNo('There is already a ' + col.one + ' “' + fileSlug + '”: change it with site.edit.');
+        S.pendingNew = { key: kind, slug: fileSlug, text: col.template(title.replace(/"/g, '”'), slug, today) };
+        const stop = await sbGo('#/c/' + kind + '/' + encodeURIComponent(fileSlug)); if (stop) return stop;
+        const ed = S.editor;
+        if (!ed || !ed.apply) return sbNo('The new ' + col.one + ' didn’t open.');
+        const r = sbChangeDoc(col, ed.current(), ch);
+        ed.apply(r.text);
+        r.changed.unshift('new ' + col.one);
+        return Object.assign(await sbAfter(r, ch.save, r.why), { slug: fileSlug, live: col.drafts ? !isDraft(docMeta0(ed.current())) : true });
+      },
+      async remove(kind, slug, o = {}) {
+        const col = COLS[kind]; if (!col) return sbNo('kind is one of: ' + Object.keys(COLS).join(', '));
+        if (!col.canAdd) return sbNo(col.title + ' can’t be deleted here.');
+        const no = await sbSite(); if (no) return no;
+        const path = col.dir + slug + '.md';
+        if (!S.byPath.has(path)) return sbNo('No ' + col.one + ' “' + slug + '”.');
+        const label = col.label(docMeta(path)) || slug;
+        if (!o.yes) return sbAsk('Delete the ' + col.one + ' “' + label + '” from the website for good? (Its photos stay in the photo library.'
+          + (col.drafts ? ' To hide it but keep it, take it off the website instead: site.edit(…, { live: false, save: true }).)' : ')'));
+        const where = '#/c/' + kind + '/' + encodeURIComponent(slug);
+        if (sbDirty() && location.hash !== where) return sbBusy();
+        try { await commit([{ path, delete: true }], 'Delete ' + col.one + ': ' + label); } catch (e) { return sbNo(e.message); }
+        if (location.hash === where) { setEditor(null); await sbGo('#/c/' + kind); } else await sbRefresh('#/c/' + kind);
+        return sbOk({ deleted: label });
+      },
+    },
+
+    // ---- guest reviews, partner logos, vehicles: rows numbered from 1, as on the screen
+    lists: {
+      async read(key) {
+        const L = LISTS[key]; if (!L) return sbNo('Lists: ' + Object.keys(LISTS).join(', '));
+        const no = await sbSite(); if (no) return no;
+        const open = location.hash === '#/list/' + key && S.editor && S.editor.model;
+        const rows = open ? S.editor.model().rows : sbRows(S.byPath.has(L.path) ? await getText(L.path) : '');
+        return sbOk({ list: key, columns: L.cols.map(c => c[0]), rows: rows.map((r, i) => sbRowObj(L, r, i)), unsaved: open ? sbDirty() : false });
+      },
+      add(key, row, o = {}) {
+        return sbListDo(key, o, (L, rows, out) => {
+          const cells = L.cols.map(() => '');
+          sbCells(L, row || {}, cells, out);
+          if (!out.changed.length) return;
+          const at = o.n ? Math.max(0, Math.min(rows.length, o.n - 1)) : 0;
+          rows.splice(at, 0, cells);
+          out.changed.unshift('new row ' + (at + 1));
+        });
+      },
+      edit(key, n, ch, o = {}) {
+        return sbListDo(key, o, (L, rows, out) => { if (!rows[n - 1]) { out.fail = 'There is no row ' + n + '.'; return; } sbCells(L, ch || {}, rows[n - 1], out); });
+      },
+      move(key, n, to, o = {}) {
+        return sbListDo(key, o, (L, rows, out) => {
+          if (!rows[n - 1] || to < 1 || to > rows.length) { out.fail = 'Rows go from 1 to ' + rows.length + '.'; return; }
+          if (n !== to) { rows.splice(to - 1, 0, rows.splice(n - 1, 1)[0]); out.changed.push('row ' + n + ' → ' + to); }
+        });
+      },
+      async remove(key, n, o = {}) {
+        const r = await window.sbAdmin.lists.read(key);
+        if (!r.ok) return r;
+        const row = r.rows[n - 1];
+        if (!row) return sbNo('There is no row ' + n + '.');
+        const L = LISTS[key], name = row[L.cols[0][0]] || 'row ' + n;
+        if (!o.yes) return sbAsk('Take the ' + L.one + ' “' + name + '” (row ' + n + ') off the website?');
+        return sbListDo(key, { save: true }, (L2, rows, out) => { rows.splice(n - 1, 1); out.changed.push('removed ' + name); });
+      },
+    },
+
+    // ---- settings.txt (only the settings that are there), and the menu, old addresses and photo credits
+    settings: {
+      async read() {
+        const no = await sbSite(); if (no) return no;
+        const values = {};
+        (await getText('content/settings.txt')).split('\n').forEach(l => {
+          const i = l.indexOf(':');
+          if (l.trim() && !l.trim().startsWith('#') && i > 0) values[l.slice(0, i).trim()] = unq(l.slice(i + 1));
+        });
+        return sbOk({ values });
+      },
+      async edit(ch, o = {}) {
+        const no = await sbSite(); if (no) return no;
+        const tech = Object.keys(ch || {}).filter(k => SB_TECH[k]);
+        if (tech.length && !o.yes) return sbAsk('Change ' + tech.map(k => k + ' (it runs ' + SB_TECH[k] + ')').join(', ') + '? A wrong value stops that part working.');
+        const stop = await sbGo('#/settings', true); if (stop) return stop;
+        const ed = S.editor;
+        if (!ed || !ed.lines) return sbNo('Settings didn’t open.');
+        const out = { changed: [], warnings: [] };
+        Object.entries(ch || {}).forEach(([k, v]) => {
+          const x = ed.lines().find(l => l.key === k);
+          if (!x) { out.warnings.push('There is no setting “' + k + '” (new settings can’t be added here).'); return; }
+          x.value = String(v == null ? '' : v); x.dirty = true; out.changed.push(k);
+        });
+        if (out.changed.length) ed.redraw();
+        return sbAfter(out, o.save);
+      },
+    },
+    files: {
+      async read(name) {
+        const p = SB_FILES[name]; if (!p) return sbNo('Files: ' + Object.keys(SB_FILES).join(', '));
+        const no = await sbSite(); if (no) return no;
+        if (!S.byPath.has(p)) return sbNo('The file ' + p + ' isn’t there.');
+        return sbOk({ name, text: await getText(p) });
+      },
+      async edit(name, ch = {}) {
+        const p = SB_FILES[name]; if (!p) return sbNo('Files: ' + Object.keys(SB_FILES).join(', '));
+        const no = await sbSite(); if (no) return no;
+        const stop = await sbGo('#/files/' + encodeURIComponent(p), true); if (stop) return stop;
+        const ed = S.editor;
+        if (!ed || !ed.apply) return sbNo('The file didn’t open.');
+        const out = { changed: [], warnings: [] };
+        let t = ed.cur;
+        if (ch.text != null) { t = String(ch.text); out.changed.push('text'); }
+        t = sbReplace(t, ch.replace, out.changed, out.warnings);
+        if (t !== ed.cur) ed.apply(t);
+        return sbAfter(out, ch.save);
+      },
+    },
+
+    // ---- the photo library (new photos: the user drops them on the Photos screen)
+    photos: {
+      async find(words) {
+        const no = await sbSite(); if (no) return no;
+        const s = String(words || '').toLowerCase();
+        const hits = images().filter(f => f.path.toLowerCase().includes(s));
+        return sbOk({ count: hits.length, photos: hits.slice(0, 30).map(f => { const src = sitePath(f.path); return { src, used: whereUsed(src).map(p => editorLink(p)[1]) }; }) });
+      },
+      async remove(src, o = {}) {
+        const no = await sbSite(); if (no) return no;
+        const path = 'static' + src;
+        if (!S.byPath.has(path) || !IMG_RX.test(path)) return sbNo('No photo at ' + src + '. sbAdmin.photos.find("…") finds it.');
+        if (PROTECTED.includes(path)) return sbNo('That’s the logo: it can’t be deleted.');
+        const used = whereUsed(src).map(p => editorLink(p)[1]);
+        if (!o.yes) return sbAsk('Delete the photo ' + basename(path) + ' from the website for good?' + (used.length ? ' It is still used on: ' + used.join(', ') + ' (they would show no photo there).' : ' Nothing uses it.'));
+        if (sbDirty()) return sbBusy();
+        try { await commit([{ path, delete: true }], 'Delete photo ' + basename(path)); } catch (e) { return sbNo(e.message); }
+        if (location.hash.startsWith('#/photos')) await sbRefresh(location.hash);
+        return sbOk({ deleted: src });
+      },
+    },
+
+    // ---- inquiries (letters and forms from the website). Replying is the user's: they send it from the inquiry.
+    inquiries: {
+      async list(o = {}) {
+        const [no] = await sbInq(); if (no) return no;
+        const st = o.status ? sbInqStatus(o.status) : null;
+        if (o.status && !st) return sbNo('status is one of: ' + INQ_STATUS.map(x => x[0]).join(', '));
+        const s = String(o.q || '').toLowerCase();
+        const rows = inq.items.filter(it => (!st || it.status === st) && (!s || [it.name, it.email, it.phone, (it.data || {}).country, (it.data || {}).tour].join(' ').toLowerCase().includes(s)));
+        return sbOk({ counts: inq.counts, total: rows.length, items: rows.slice(0, o.limit || 30).map(it => ({
+          id: it.id, name: it.name, status: it.status, date: sbDay(it.created), country: (it.data || {}).country || '', tour: (it.data || {}).tour || '',
+          kind: (it.data || {}).form === 'Letter' ? 'letter' : isAgent(it) ? 'agent' : 'form' })) });
+      },
+      async read(id) {
+        const [no, it] = await sbInq(id); if (no) return no;
+        if (!trip.items) await loadTrips().catch(() => {});
+        const tr = trip.items && trip.items.find(t => t.inquiry === it.id);
+        return sbOk({ id: it.id, name: it.name, email: it.email, phone: it.phone, status: it.status, note: it.note || '', date: sbDay(it.created), details: it.data || {}, trip: tr ? tr.id : null, open: '#/inquiries/' + it.id });
+      },
+      async status(id, s) {
+        const k = sbInqStatus(s);
+        if (!k) return sbNo('status is one of: ' + INQ_STATUS.map(x => x[0] + ' (' + x[1] + ')').join(', '));
+        const [no, it] = await sbInq(id); if (no) return no;
+        const stop = await sbGo('#/inquiries/' + it.id); if (stop) return stop;
+        if (!inqOpen || inqOpen.id !== it.id) return sbNo('The inquiry didn’t open.');
+        S.lastBad = '';
+        await inqOpen.setStatusTo(k);
+        const bad = sbBad('');
+        if (it.status !== k) return sbNo(bad || 'The status didn’t change.');
+        const tr = trip.items && trip.items.find(t => t.inquiry === it.id);
+        return sbOk({ status: k, trip: k === 'booked' && tr ? tr.id : undefined, warning: bad || undefined });
+      },
+      async note(id, text) {
+        const [no, it] = await sbInq(id); if (no) return no;
+        const note = String(text == null ? '' : text);
+        try { await inqApi('PATCH', '/api/inquiries', '', { id: it.id, note }); } catch (e) { return sbNo(e.message); }
+        it.note = note;
+        await sbRefresh('#/inquiries/' + it.id);
+        return sbOk({ note });
+      },
+      async remove(id, o = {}) {
+        const [no, it] = await sbInq(id); if (no) return no;
+        if (!o.yes) return sbAsk('Delete the inquiry from ' + (it.name || 'this traveller') + ' (' + sbDay(it.created) + ') for good? It can’t be undone.');
+        try { await inqApi('DELETE', '/api/inquiries', '?id=' + it.id); } catch (e) { return sbNo(e.message); }
+        inq.items = inq.items.filter(x => x !== it);
+        inq.counts[it.status] = Math.max(0, (inq.counts[it.status] || 1) - 1);
+        setInquiryBadge();
+        if (location.hash === '#/inquiries/' + it.id) await sbGo('#/inquiries'); else await sbRefresh('#/inquiries');
+        return sbOk({ deleted: it.name || String(it.id) });
+      },
+    },
+
+    // ---- client trips (thank-you cards: cards.*). PDFs and photos: the user drops them on the trip page.
+    trips: {
+      async list(which, words) {
+        const [no] = await sbTrip(); if (no) return no;
+        const f = TRIP_FILTERS.find(x => x[0] === (which || 'all'));
+        if (!f) return sbNo('which is one of: ' + [...new Set(TRIP_FILTERS.map(x => x[0]))].join(', '));
+        const s = String(words || '').toLowerCase();
+        return sbOk({ trips: bookedTrips().filter(f[2]).filter(t => !s || [t.client, t.tour, t.country].join(' ').toLowerCase().includes(s)).map(t => ({
+          id: t.id, client: tripName(t), tour: t.tour || '', from: t.from || '', to: t.to || '', phase: tripPhase(t),
+          itinerary: t.has_pdf ? (t.active ? 'on' : 'off') : 'none', card: t.thanks_sent ? 'sent' : t.thanks ? 'saved' : 'none' })) });
+      },
+      async read(id) { const [no, it] = await sbTrip(id); return no || sbOk(sbTripOut(it)); },
+      async add(v0) {
+        const [no] = await sbTrip(); if (no) return no;
+        const warnings = [];
+        const v = sbTripVals(v0, warnings);
+        if (!v.client) return sbNo('Give the client’s name (client).');
+        if (v.from && v.to && v.to < v.from) return sbNo('The last day (to) is before the first (from).');
+        if (sbDirty()) return sbBusy();
+        let r;
+        try { r = await inqApi('POST', '/api/trips', '', v); } catch (e) { return sbNo(e.message); }
+        trip.items.unshift(r.item);
+        await sbGo('#/trips/' + r.item.id);
+        return sbOk({ trip: r.item.id, warnings, note: 'Made. The itinerary PDF: the user drops it on the trip page.' });
+      },
+      async edit(id, ch) {
+        const [no, it] = await sbTrip(id); if (no) return no;
+        const warnings = [];
+        const v = sbTripVals(ch, warnings);
+        if (!Object.keys(v).length) return sbNo('Nothing to change. ' + warnings.join(' '));
+        if ('client' in v && !v.client) return sbNo('The client’s name can’t be empty.');
+        const from = 'from' in v ? v.from : it.from, to = 'to' in v ? v.to : it.to;
+        if (from && to && to < from) return sbNo('The last day would be before the first.');
+        const r = await sbTripDo(id, x => inqApi('PATCH', '/api/trips', '', Object.assign({ id: x.id }, v)), { changed: Object.keys(v), warnings });
+        if (r.ok) r.note = 'Saved: their itinerary and card pages show it straight away.';
+        return r;
+      },
+      link: (id, on) => sbTripDo(id, it => inqApi('PATCH', '/api/trips', '', { id: it.id, active: !!on }), { itineraryLink: on ? 'on' : 'off' }),
+      async page(id, on) {
+        const [no, it] = await sbTrip(id); if (no) return no;
+        if (!it.thanks) return sbNo('This trip has no thank-you card yet.');
+        return sbTripDo(id, x => inqApi('PATCH', '/api/trips/thanks', '', { id: x.id, on: !!on }), { cardPage: on ? 'up' : 'down' });
+      },
+      async thanked(id, sent) {
+        const [no, it] = await sbTrip(id); if (no) return no;
+        if (!it.thanks) return sbNo('This trip has no thank-you card yet.');
+        return sbTripDo(id, x => inqApi('PATCH', '/api/trips/thanks', '', { id: x.id, sent: !!sent }), { thanked: !!sent });
+      },
+      async putAway(id, o = {}) {
+        const [no, it] = await sbTrip(id); if (no) return no;
+        const files = (it.has_pdf ? it.size : 0) + (it.photo_bytes || 0);
+        if (!files) return sbNo('There is nothing to put away: no PDF or photos.');
+        if (!o.yes) return sbAsk('Put ' + tripName(it) + '’s trip away? The itinerary PDF and the thank-you photos are deleted for good (' + kb(files) + '). The details and the card’s words stay, and both their links say the page has been put away.');
+        return sbTripDo(id, x => inqApi('POST', '/api/trips/putaway', '?id=' + x.id), { putAway: kb(files) + ' freed' });
+      },
+      async remove(id, o = {}) {
+        const [no, it] = await sbTrip(id); if (no) return no;
+        if (!o.yes) return sbAsk('Delete ' + tripName(it) + '’s trip for good? The details and notes, the itinerary PDF, the thank-you card and its photos all go, and both their links stop working. It can’t be undone.');
+        try { await inqApi('DELETE', '/api/trips', '?id=' + it.id); } catch (e) { return sbNo(e.message); }
+        trip.items = trip.items.filter(x => x !== it);
+        if (new RegExp('^#/trips/' + it.id + '(/|$)').test(location.hash)) { setEditor(null); await sbGo('#/trips'); } else await sbRefresh('#/trips');
+        return sbOk({ deleted: tripName(it) });
+      },
+    },
+
+    // ---- planner: tour ideas and notes (only the team sees them)
+    planner: {
+      async list(kind) {
+        const [no] = await sbPlan(); if (no) return no;
+        return sbOk({ items: plan.items.filter(it => !kind || it.kind === kind).map(it => ({ id: it.id, kind: it.kind, name: sbPlanName(it), status: it.data.status, priority: it.data.priority })) });
+      },
+      async read(id) { const [no, it] = await sbPlan(id); return no || sbOk({ id: it.id, kind: it.kind, data: it.data, open: sbPlanAt(it) }); },
+      async add(kind, data = {}) {
+        if (kind !== 'tour' && kind !== 'note') return sbNo('kind is tour or note.');
+        const [no] = await sbPlan(); if (no) return no;
+        const d = kind === 'tour' ? Object.assign({ priority: 2, status: 'Idea' }, data) : Object.assign({ title: '', text: '' }, data);
+        if (kind === 'tour' && !d.name) return sbNo('Give the idea a working name (name).');
+        if (kind === 'note' && !d.title) return sbNo('Give the note a title.');
+        if (kind === 'tour' && !PL_STATUS.includes(d.status)) return sbNo('status is one of: ' + PL_STATUS.join(', '));
+        if (sbDirty()) return sbBusy();
+        let r;
+        try { r = await inqApi('POST', '/api/planner', '', { kind, data: d }); } catch (e) { return sbNo(e.message); }
+        plan.items.push(r.item);
+        await sbGo(sbPlanAt(r.item));
+        return sbOk({ id: r.item.id, open: sbPlanAt(r.item) });
+      },
+      async edit(id, ch = {}) {
+        const [no, it] = await sbPlan(id); if (no) return no;
+        if (ch.status && !PL_STATUS.includes(ch.status)) return sbNo('status is one of: ' + PL_STATUS.join(', '));
+        if (sbDirty() && location.hash === sbPlanAt(it)) return sbBusy();
+        try { Object.assign(it, (await inqApi('PATCH', '/api/planner', '', { id: it.id, version: it.version, data: Object.assign({}, it.data, ch) })).item); } catch (e) {
+          return sbNo(e.conflict ? 'Someone else changed it meanwhile: read it again, then retry.' : e.message);
+        }
+        await sbRefresh(sbPlanAt(it));
+        return sbOk({ changed: Object.keys(ch) });
+      },
+      async remove(id, o = {}) {
+        const [no, it] = await sbPlan(id); if (no) return no;
+        if (!o.yes) return sbAsk('Delete the ' + (it.kind === 'tour' ? 'tour idea' : 'note') + ' “' + sbPlanName(it) + '” for good?' + (it.kind === 'tour' ? ' (To keep it for later, set its status to Dropped instead.)' : ''));
+        try { await inqApi('DELETE', '/api/planner', '?id=' + it.id); } catch (e) { return sbNo(e.message); }
+        plan.items = plan.items.filter(x => x !== it);
+        if (location.hash === sbPlanAt(it) && it.kind === 'tour') { setEditor(null); await sbGo('#/planner'); } else await sbRefresh(location.hash.startsWith('#/planner') ? location.hash : '');
+        return sbOk({ deleted: sbPlanName(it) });
+      },
+    },
+
+    // ---- team: who can sign in. Passwords are the user's own to type.
+    team: {
+      async list() {
+        const no = sbIn(); if (no) return no;
+        try {
+          const d = await inqApi('GET', '/api/team');
+          return sbOk({ members: d.items.map(m => ({ id: m.id, name: m.name || '', email: m.email, you: m.id === d.me, lastSignedIn: sbDay(m.last_login) || 'never' })) });
+        } catch (e) { return sbNo(e.message); }
+      },
+      async add(name, email) {
+        const no = sbIn(); if (no) return no;
+        if (!email) return sbNo('Give their email.');
+        const stop = await sbGo('#/team'); if (stop) return stop;
+        if (!teamOpen) return sbNo('The team page didn’t open.');
+        teamOpen.fill(name, email);
+        return sbOk({ note: 'Name and email are filled in on the Team page. The user types a password for them there and clicks “Add to the team”.' });
+      },
+      async remove(id, o = {}) {
+        const no = sbIn(); if (no) return no;
+        let d;
+        try { d = await inqApi('GET', '/api/team'); } catch (e) { return sbNo(e.message); }
+        const m = d.items.find(x => x.id === Number(id));
+        if (!m) return sbNo('No team member ' + id + '. sbAdmin.team.list() gives them.');
+        if (m.id === d.me) return sbNo('That’s who is signed in now: nobody can remove themselves.');
+        if (!o.yes) return sbAsk('Remove ' + (m.name || m.email) + ' from the team? They can’t sign in to the admin any more.');
+        try { await inqApi('DELETE', '/api/team', '?id=' + m.id); } catch (e) { return sbNo(e.message); }
+        await sbRefresh('#/team');
+        return sbOk({ removed: m.name || m.email });
+      },
+    },
+
+    // ---- the dashboard's numbers, in words: letters in a period (from, to: YYYY-MM-DD; default this month)
+    async stats(from, to) {
+      const no = sbIn(); if (no) return no;
+      try { await Promise.all([loadStats(), loadTrips()]); } catch (e) { return sbNo(e.message); }
+      const today = isoDay(new Date());
+      from = sbDate(from) ? from : today.slice(0, 8) + '01';
+      to = sbDate(to) ? to : today;
+      const inP = dash.stats.filter(s => sbDay(s.created) >= from && sbDay(s.created) <= to);
+      const tally = f => { const m = {}; inP.forEach(s => { const k = f(s) || '(none)'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => k + ': ' + n).join(', '); };
+      const booked = bookedTrips(), now = dayNum(today);
+      return sbOk({
+        from, to, letters: inP.length, byStatus: tally(s => s.status), byCountry: tally(s => s.country), byTour: tally(s => s.tour), byKind: tally(s => s.form),
+        onTourNow: booked.filter(t => tripPhase(t) === 'touring').map(tripName),
+        startingIn30Days: booked.filter(t => tripPhase(t) === 'coming' && dayNum(t.from || t.to) - now <= 30).map(t => tripName(t) + ' (' + t.from + ')'),
+        toThank: booked.filter(toThank).map(tripName),
+      });
+    },
+  };
+
   // ------------------------------------------------------------------ planner
   // The tours the team means to make, so the tour search has a good answer for every kind of traveller, and
   // where the line-up has gaps. Planned tours and notes are kept by the inquiry box, so only the team sees
@@ -4820,6 +5462,7 @@
 
   window.addEventListener('hashchange', () => {
     if (skipHash) { skipHash = false; return; }
+    if (location.hash === lastHash) return; // drawn already (sbAdmin opens screens itself)
     if (S.editor && S.editor.isDirty() && !window.confirm('You have unsaved changes. Leave without saving them?')) {
       skipHash = true;
       location.hash = lastHash;
