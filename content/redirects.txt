@@ -170,3 +170,6 @@
 
 # retired pages
 /mix-your-trip/ -> /tours/#find
+
+# short links (for videos and posts; the tag tells Google Analytics where the visit came from)
+/weather/ -> /best-time-to-visit-sri-lanka/?utm_source=social&utm_medium=video&utm_campaign=weather_video
