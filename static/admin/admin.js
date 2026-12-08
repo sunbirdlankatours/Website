@@ -3396,7 +3396,10 @@
     // names and dates when it's first saved, and the photos wait in this browser till then: leaving without saving
     // leaves nothing behind.
     const it = id ? trip.items.find(x => x.id === id) : { id: 0, client: '', tour: '', from: '', to: '', photos: [] };
-    if (!it) return notFound();
+    if (!it) {
+      if (tyFill) { const f = tyFill; tyFill = null; f.done({ ok: false, why: 'There is no client trip ' + id + '. sbCards.list() gives the trips.' }); }
+      return notFound();
+    }
     const here = id ? '#/trips/' + id + '/thanks' : '#/trips/past-guest';
     loading('Opening the card…');
     const L = await siteLinks();
@@ -3916,7 +3919,7 @@
         const first = !it.thanks, made = !it.id;
         const names = String(st.names || '').trim();
         if (made) {
-          const bad = (text, k) => { toast(text, { bad: true }); form.elements[k].focus(); };
+          const bad = (text, k) => { toast(text, { bad: true }); form.elements[k].focus(); return { ok: false, why: text }; };
           if (!names) return bad('Write the guest names first.', 'names');
           if (!st.from || !st.to) return bad('Add the first and last day of their trip.', st.from ? 'to' : 'from');
           if (st.to < st.from) return bad('The last day is before the first day. Please check the dates.', 'to');
@@ -3957,10 +3960,16 @@
             : first ? 'Card saved, and their page is up. Send it from the trip page.' : 'Card saved. Their page shows it now.',
             { link: [made ? 'Send it' : 'Back to the trip', '#/trips/' + it.id] });
           // a new guest's card has its own address from now on
-          if (location.hash !== '#/trips/' + it.id + '/thanks') { location.replace('#/trips/' + it.id + '/thanks'); return; }
-        } catch (e) { toast(e.message, { bad: true }); }
+          if (location.hash !== '#/trips/' + it.id + '/thanks') { location.replace('#/trips/' + it.id + '/thanks'); return { ok: true, id: it.id }; }
+        } catch (e) {
+          toast(e.message, { bad: true });
+          saveBarText.textContent = 'You have unsaved changes';
+          refreshSaveBar();
+          return { ok: false, why: e.message };
+        }
         saveBarText.textContent = 'You have unsaved changes';
         refreshSaveBar();
+        return { ok: true, id: it.id };
       },
     };
 
@@ -3986,7 +3995,94 @@
     renderAlbum();
     redraw();
     loadImgs();
+
+    // a fill from sbCards.fill (Claude in the browser, in one step): just like typing it in, and nothing saved yet
+    function fillCard(d) {
+      const filled = [], warnings = [];
+      const put = (k, v) => {
+        const el = form.elements[k];
+        el.value = String(v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        filled.push(k);
+      };
+      for (const k of ['from', 'to']) if (d[k] != null && !/^\d{4}-\d{2}-\d{2}$/.test(d[k])) { warnings.push(k + ' must look like 2026-09-14: left out.'); delete d[k]; }
+      const FIELDS = { names: 'names', tour: 'tour', from: 'from', to: 'to', note: 'note', sign: 'sign', opening: 'opening', subline: 'subline', reviewLine: 'qrLine' };
+      Object.keys(FIELDS).forEach(k => { if (d[k] != null) put(FIELDS[k], d[k]); });
+      if (d.phone != null) {
+        if (it.id) warnings.push('This trip already exists: its WhatsApp number is on the trip page, so it was not changed.');
+        else { phoneIn.value = String(d.phone); phoneIn.dispatchEvent(new Event('input')); filled.push('phone'); }
+      }
+      const add = [].concat(d.photos || []);
+      add.forEach(src => {
+        if (!TY_SITE.test(src)) warnings.push('Not one of the website’s photos (/img/…): ' + src);
+        else if (st.album.length >= TY_MAX) warnings.push('A card holds ' + TY_MAX + ' photos at most.');
+        else if (!st.album.some(p => p.src === src)) st.album.push({ src, cx: 0.5, cy: 0.5, zoom: 1 });
+      });
+      if (add.length) changed();
+      redraw();
+      if (/Too long/.test(noteHelp.textContent)) warnings.push('The note is too long for the card: the end is cut off. Make it shorter.');
+      toast('Filled in. Add their photos, check the card, then save it.');
+      return { ok: true, card: here, filled, photos: st.album.length, warnings };
+    }
+    tyOpen = { here, ed, fill: fillCard }; // so sbCards.fill({ update: true }) can change this card while it's open
+    if (tyFill && tyFill.hash === here) {
+      const f = tyFill;
+      tyFill = null;
+      try { f.done(fillCard(Object.assign({}, f.data))); } catch (e) { f.done({ ok: false, why: e.message }); }
+    }
   }
+
+  // ---- for Claude in the browser: a thank-you card in one step instead of clicking through the page
+  // (the steps are in .claude/skills/sunbird-thank-you-card, kept on the team's computer). It works with the sign-in
+  // of whoever is signed in here, and saves nothing until save().
+  //   await sbCards.list('thank')   the trips by Client trips' chips (all, coming, touring, done, thank)
+  //   await sbCards.fill({ names, tour, from, to, phone, note, sign, photos: ['/img/…'], trip: id })
+  //                                 opens the card (a past guest, or trip id's) and fills it in
+  //   await sbCards.fill({ update: true, tour: '…' })   changes the card that's open now (saved or not)
+  //   await sbCards.save()          saves the card that's open, as the Save button does
+  let tyFill = null, tyOpen = null;
+  const tyNotIn = { ok: false, why: 'Not signed in to the admin: ask the user to sign in here first.' };
+  window.sbCards = {
+    async list(which) {
+      if (!inqAuth.token) return tyNotIn;
+      try {
+        await loadTrips();
+        if (!inq.items) await loadInquiries().catch(() => {});
+      } catch (e) { return e.status === 401 ? tyNotIn : { ok: false, why: e.message }; }
+      const [, , test] = TRIP_FILTERS.find(x => x[0] === which) || TRIP_FILTERS[0];
+      return {
+        ok: true,
+        trips: bookedTrips().filter(test).map(t => ({
+          id: t.id, name: tripName(t), tour: t.tour || '', from: t.from || '', to: t.to || '', phase: tripPhase(t),
+          card: t.thanks_sent ? 'sent' : t.thanks ? 'saved' : 'none',
+        })),
+      };
+    },
+    fill(data) {
+      if (!inqAuth.token) return Promise.resolve(tyNotIn);
+      if (data && data.update) {
+        if (!tyOpen || S.editor !== tyOpen.ed || location.hash !== tyOpen.here) return Promise.resolve({ ok: false, why: 'No thank-you card is open to change.' });
+        const d = Object.assign({}, data);
+        delete d.update; delete d.trip;
+        try { return Promise.resolve(tyOpen.fill(d)); } catch (e) { return Promise.resolve({ ok: false, why: e.message }); }
+      }
+      if (S.editor && S.editor.isDirty()) return Promise.resolve({ ok: false, why: 'Something open here has unsaved changes. To change the card that is open, use fill({ update: true, … }); otherwise ask the user to save or discard it first.' });
+      const id = data && data.trip ? Number(data.trip) : 0;
+      const hash = id ? '#/trips/' + id + '/thanks' : '#/trips/past-guest';
+      return new Promise(resolve => {
+        const timer = setTimeout(() => { tyFill = null; resolve({ ok: false, why: 'The card maker didn’t open in time.' }); }, 20000);
+        tyFill = { hash, data: data || {}, done: r => { clearTimeout(timer); resolve(r); } };
+        if (location.hash === hash) route(); else location.hash = hash;
+      });
+    },
+    async save() {
+      if (!S.editor || !/^#\/trips\/(past-guest|\d+\/thanks)$/.test(location.hash)) return { ok: false, why: 'No thank-you card is open.' };
+      const r = await S.editor.save();
+      if (!r || !r.ok) return { ok: false, why: (r && r.why) || 'Not saved.' };
+      const t = (trip.items || []).find(x => x.id === r.id) || {};
+      return { ok: true, trip: r.id, card: '#/trips/' + r.id + '/thanks', page: t.thanks_link || '', next: 'Send it from the trip page: #/trips/' + r.id };
+    },
+  };
 
   // ------------------------------------------------------------------ planner
   // The tours the team means to make, so the tour search has a good answer for every kind of traveller, and
