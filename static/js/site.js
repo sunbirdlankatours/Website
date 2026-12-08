@@ -2461,6 +2461,13 @@
     }
     var moreA = detail.querySelector(".dial-more"), arrow = moreA && moreA.querySelector("svg") ? moreA.querySelector("svg").outerHTML : "";
     var guideBase = moreA ? moreA.getAttribute("href").split("#")[0] : "";
+    if (moreA && moreA.getAttribute("href").charAt(0) === "#" && location.pathname !== wx.guide) guideBase = wx.guide || "";   // (a month's own page)
+    // "Read the January guide": that month's own page when it has one (build.py month_page), else the year guide's
+    var guideHref = function (m) {
+      var pg = wx.pages && wx.pages[m];
+      if (pg) return pg === location.pathname ? "#rain" : pg;
+      return guideBase + "#" + wx.months[m].toLowerCase();
+    };
     var LBL = { G: "Sunny", M: "Mixed", R: "Rainy" }, LONG = { G: "Sunny", M: "Mixed weather", R: "Rainy" };
     // where the sun is: the month, its part (0 early, 1 mid, 2 late), both as one number (pos: month * 3 + part, 0
     // early January ... 35 late December), and how far the sun has turned (mid January is straight up)
@@ -2502,7 +2509,7 @@
         '<p class="dial-k">Tours at their best</p><p class="dial-tours">' + (tours.length ? tours.map(function (t) {
           return '<a href="' + escHtml(t[1]) + '">' + escHtml(t[0]) + "</a>";
         }).join(" · ") : "Ask us: we will plan around the weather.") + "</p>" +
-        '<a class="dial-more" href="' + guideBase + "#" + month.toLowerCase() + '">Read the ' + month + " guide" + arrow + "</a>";
+        '<a class="dial-more" href="' + guideHref(m) + '">' + (guideHref(m) === "#rain" ? month + ", place by place" : "Read the " + month + " guide") + arrow + "</a>";
       if (tip) tip.hidden = true;
     };
     // point at (or tap) a district: its name, province and weather in this part of the month
@@ -2621,9 +2628,15 @@
         }
       }, { passive: false });
     }
-    var picked = getMonth(), pickedPart = getPart();
-    turnTo(picked !== null && picked >= 0 ? picked * 3 + (pickedPart >= 0 ? pickedPart : 1) : sliderNow());
+    // on a month's own page (data-start) the dial opens on that month; elsewhere on the visitor's month, or today
+    var fixedStart = dial.getAttribute("data-start"), picked = getMonth(), pickedPart = getPart();
+    turnTo(fixedStart !== null ? +fixedStart * 3 + 1 :
+      picked !== null && picked >= 0 ? picked * 3 + (pickedPart >= 0 ? pickedPart : 1) : sliderNow());
   }
+  // a month page's "Plan my January trip": the month goes into the trip letter (it reads the visit's month)
+  d.querySelectorAll("a[data-month]").forEach(function (a) {
+    a.addEventListener("click", function () { var m = +a.getAttribute("data-month"); if (m >= 0 && m < 12) { setMonth(m); setPart(-1); } });
+  });
 
   // ---- home: the train window onto the line to Ella (build.py ella_ride). Its pictures load once the section is
   // close (they are the ride's own, so they are not small), and the view drifts past only while it is on screen.

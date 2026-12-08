@@ -38,7 +38,7 @@ weather_events:
 
 ## There is always a sunny side {#dial}
 
-Sri Lanka has two monsoons, and they arrive at different times of year. From May to September the south-west monsoon brings rain to the west and south coasts and the hill country, while the east coast is dry and sunny. From about November to February the north-east monsoon rains on the north and east, and the south and west have their best weather. Turn the dial to your travel month to see where to go.
+Sri Lanka has two monsoons, and they arrive at different times of year. From May to September the south-west monsoon brings rain to the west and south coasts and the western hills, while the north and east are dry and sunny. October and November, between the two, are wet almost everywhere. Then the north-east monsoon rains on the north and east until about early January, while the south and west have their best weather from late December to March. Turn the dial to your travel month to see where to go, or open a month’s own page for the rain and temperatures place by place.
 
 {{monsoon-dial}}
 :::

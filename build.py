@@ -562,14 +562,15 @@ class Site:
             # rainy). Without the rain file, the months typed in best-time-to-visit.md.
             rain, rain_places, credit = read_rain(os.path.join(CONTENT, "data", "weather-thirds.json"))
             regions, district_region, districts, points = [], {}, {}, []
+            # (each keeps its 36 figures of rain too, for the month pages' tables: month_page)
             for name, r in (rain or {}).items():
                 c12, c36 = rain_codes(r["rain"])
-                districts[name] = {"name": name, "code": c12, "c36": c36, "at": r.get("at", "")}
-                points.append({"name": r.get("at") or name, "ll": r["point"], "code": c12, "c36": c36})
+                districts[name] = {"name": name, "code": c12, "c36": c36, "at": r.get("at", ""), "rain": r["rain"]}
+                points.append({"name": r.get("at") or name, "ll": r["point"], "code": c12, "c36": c36, "rain": r["rain"]})
             # every point with rain records (the districts' and our destinations' own): a place goes by the nearest
             for name, r in rain_places.items():
                 c12, c36 = rain_codes(r["rain"])
-                points.append({"name": name, "ll": r["point"], "code": c12, "c36": c36})
+                points.append({"name": name, "ll": r["point"], "code": c12, "c36": c36, "rain": r["rain"]})
             for n, row in enumerate(wp["weather_regions"]):
                 name, places, best, mixed, dists = (split_row(row) + [""] * 5)[:5]
                 typed = season_code(best, mixed, "weather region " + name)
@@ -579,7 +580,8 @@ class Site:
                 reg = {"name": name, "places": places, "code": typed, "c36": "".join(c * 3 for c in typed)}
                 have = [rain[x]["rain"] for x in ds if rain and x in rain]
                 if have:
-                    reg["code"], reg["c36"] = rain_codes([median([r[k] for r in have]) for k in range(36)])
+                    reg["rain"] = [median([r[k] for r in have]) for k in range(36)]
+                    reg["code"], reg["c36"] = rain_codes(reg["rain"])
                     if reg["code"] != typed:
                         print("Note: best-time-to-visit.md types %s's months as %s; the rain records say %s (used)"
                               % (name, typed, reg["code"]))
@@ -595,6 +597,11 @@ class Site:
                     print("Warning: best-time-to-visit.md names a district the map doesn't have: %s" % dist)
                 for dist in sorted(names - set(district_region)):
                     print("Warning: district %s isn't in any weather region (best-time-to-visit.md)" % dist)
+        # temperatures (content/data/temperatures.json): the Department of Meteorology's stations, average day and night
+        # in each month, from the Department of Census and Statistics' Statistical Abstract; "places" says which
+        # station speaks for each destination. Only the month pages use them.
+        tp = os.path.join(CONTENT, "data", "temperatures.json")
+        self.temps = json.load(open(tp, encoding="utf-8")) if os.path.exists(tp) else None
         for t in self.tours + self.draft_tours:
             if t.get("best_months"):
                 t["season"] = season_code(t.get("best_months"), t.get("mixed_months"), t["slug"])
@@ -608,6 +615,7 @@ class Site:
             # its weather: the nearest rain records (its own, for most), else its district's
             dw = self.weather["districts"].get(p.get("district")) if self.weather else None
             near = self.rain_near(p["ll"]) if p["ll"] else None
+            p["near"] = near   # (its rain records, for the month pages)
             p["season"] = near["code"] if near else dw["code"] if dw else None
             if self.weather and p.get("district") and not dw:
                 print("Warning: %s names a district with no weather: %s" % (p["slug"], p["district"]))
@@ -1989,10 +1997,13 @@ class Builder:
     def weather_data(self):
         """The weather facts as JSON for site.js: month names, regions, what's on, and each tour's months."""
         w = self.site.weather
+        mp = self.month_pages()
         data = {"months": MONTHS, "guide": w["url"], "events": w["events"],
                 # each region: name, places, its months (12 letters) and its thirds of a month (36)
                 "regions": [[r["name"], r["places"], r["code"], r["c36"]] for r in w["regions"]],
-                "tours": [[t["title"], t["url"], t["season"]] for t in self.site.tours if t.get("season")]}
+                "tours": [[t["title"], t["url"], t["season"]] for t in self.site.tours if t.get("season")],
+                # each month's own page ("" while it has none): "Read the January guide" goes there
+                "pages": [mp.get(m, "") for m in range(12)]}
         return '<script type="application/json" id="sb-weather">%s</script>' % (
             json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
 
@@ -2061,13 +2072,17 @@ class Builder:
             n=esc(r["name"]), p=esc(r["places"]), c=r["code"][m], l=labels[r["code"][m]]) for r in w["regions"])
         tours = " · ".join('<a href="%s">%s</a>' % (t["url"], esc(t["title"])) for t in self.tours_for(m, 6))
         guide = "" if self.current.get("url") == w["url"] else w["url"]   # on the guide page itself, just jump down
+        # the month's own page when it has one (site.js does the same with "pages")
+        link = self.month_pages().get(m) or "%s#%s" % (guide, MONTHS[m].lower())
+        if link == self.current.get("url"):   # (on that month's own page: down to its table)
+            link = "#rain"
         return (
             '<ul class="dial-regions">{regions}</ul>'
             '<p class="dial-k">What’s on</p><p class="dial-on">{on}</p>'
             '<p class="dial-k">Tours at their best</p><p class="dial-tours">{tours}</p>'
-            '<a class="dial-more" href="{guide}#{id}">Read the {name} guide{arrow}</a>'
+            '<a class="dial-more" href="{link}">{label}{arrow}</a>'
         ).format(regions=regions, on=esc(w["events"][m]), tours=tours or "Ask us: we will plan around the weather.",
-                 guide=guide, id=MONTHS[m].lower(), name=MONTHS[m], arrow=ICON["arrow"])
+                 link=link, label=("%s, place by place" if link == "#rain" else "Read the %s guide") % MONTHS[m], arrow=ICON["arrow"])
 
     def island_map(self, m):
         """Sri Lanka's 25 districts as an SVG, each coloured by its own weather in month m (G sunny, M mixed,
@@ -2156,23 +2171,25 @@ class Builder:
                 "regions": [[r["name"], r["places"], r["code"]] for r in w["regions"]] if w else [],
                 "built": datetime.date.today().isoformat()}
 
-    def monsoon_dial(self):
+    def monsoon_dial(self, start=0, fixed=False):
         """{{monsoon-dial}}: the map of Sri Lanka inside a ring of the twelve months, each month's slice cut in three
         by small marks (early, mid, late). A small sun travels round the ring to the chosen part of a month, the
         districts turn sunny, mixed or rainy, and the panel beside it shows what's on and the tours at their best.
         Choosing: a month's name (its part stays), dragging the sun or clicking the ring, the Early · Mid · Late
-        switch under the month's name, arrow keys, and on the home page the scroll wheel (site.js). Opens on January;
-        site.js turns it to the visitor's month (or today)."""
+        switch under the month's name, arrow keys, and on the home page the scroll wheel (site.js). Opens on January
+        (start: another month); site.js turns it to the visitor's month (or today), except with fixed (a month's own
+        page), where it stays on that month."""
         if not self.site.weather:
             return ""
+        m0 = start
         months = "".join(
             '<button type="button" class="dial-m{on}" style="--i:{i}" data-m="{i}" aria-label="{n}" aria-pressed="{p}">{s}</button>'.format(
-                on=" on" if i == 0 else "", i=i, n=n, p="true" if i == 0 else "false", s=n[:3]) for i, n in enumerate(MONTHS))
+                on=" on" if i == m0 else "", i=i, n=n, p="true" if i == m0 else "false", s=n[:3]) for i, n in enumerate(MONTHS))
         # the marks on the ring: between the months (half-way between two names), and between early, mid and late
         ticks = "".join('<i class="dial-tk%s" style="--a:%ddeg"></i>' % (" m" if k % 3 == 0 else "", k * 10 - 15) for k in range(36))
         credit = " · ".join(x for x in (self.site.weather.get("credit"), self.site.map.get("credit") if self.site.map else "") if x)
         return (
-            '<div class="dial-wrap" data-dial>'
+            '<div class="dial-wrap" data-dial{fix}>'
             '<div class="dial" role="group" aria-label="Choose a month"><span class="dial-ring" aria-hidden="true"></span>'
             '<span class="dial-ticks" aria-hidden="true">{ticks}</span>'
             '<span class="dial-sun" aria-hidden="true"><i title="Drag me round the year"></i></span>{months}{map}<p class="dial-tip" hidden></p></div>'
@@ -2183,7 +2200,8 @@ class Builder:
             '<p class="dial-legend"><span class="G">Sunny</span><span class="M">Mixed</span><span class="R">Rainy</span></p>'
             '<div class="dial-detail">{info}</div></div></div>'
             '{credit}{data}'
-        ).format(months=months, ticks=ticks, map=self.island_map(0), name=MONTHS[0], sum=esc(self.sunny_line(0)), info=self.dial_info(0),
+        ).format(months=months, ticks=ticks, map=self.island_map(m0), name=MONTHS[m0], sum=esc(self.sunny_line(m0)), info=self.dial_info(m0),
+                 fix=' data-start="%d"' % m0 if fixed else "",
                  credit='<p class="map-credit">%s</p>' % esc(credit) if credit else "", data=self.weather_data())
 
     def island_dial(self):
@@ -2276,13 +2294,17 @@ class Builder:
             tl = "".join(
                 '<li><a href="{url}"><img src="{img}" alt="" loading="lazy"><span><strong>{t}</strong><small>{d}</small></span></a></li>'.format(
                     url=t["url"], img=esc(t.get("image")), t=esc(t["title"]), d=esc(t.get("duration", ""))) for t in tours)
+            page = self.month_pages().get(m)
             months.append(
                 '<article class="yp-month" id="{id}" data-m="{m}">'
-                '<header class="ypm-head"><p class="ypm-n">{num:02d} / 12</p><h3>Sri Lanka in {name}</h3></header>'
+                '<header class="ypm-head"><p class="ypm-n">{num:02d} / 12</p><h3>{title}</h3></header>'
                 '<div class="ypm-cols"><div><p class="ci-kicker">The weather</p><ul class="ypm-wx">{wx}</ul></div>'
                 '<div><p class="ci-kicker">What’s on</p><ul class="ypm-on">{on}</ul></div>'
-                '<div><p class="ci-kicker">Tours at their best</p>{tours}</div></div></article>'.format(
+                '<div><p class="ci-kicker">Tours at their best</p>{tours}</div></div>{more}</article>'.format(
                     id=name.lower(), m=m, num=m + 1, name=name, wx=wx,
+                    title=('<a href="%s">Sri Lanka in %s</a>' % (page, name)) if page else "Sri Lanka in " + name,
+                    more=('<p class="ypm-more"><a href="%s">The full %s guide: rain and temperatures, place by place%s</a></p>'
+                          % (page, name, ICON["arrow"])) if page else "",
                     on="".join("<li>%s</li>" % esc(e.strip()) for e in w["events"][m].split(" · ") if e.strip()),
                     tours=('<ul class="ypm-tours">%s</ul>' % tl) if tl else
                           '<p class="ypm-none">Ask us: we will plan a trip around the weather.</p>'))
@@ -2295,6 +2317,230 @@ class Builder:
             '<button type="button" class="ypm-next" aria-label="Next month">{arrow}</button></div>'
             '<div class="yp-months">{months}</div></div></div>'
         ).format(head=head, rows=rows, months="".join(months), arrow=ICON["arrow"])
+
+    # ---------------------------------------------------------- a page for each month (/best-time-to-visit-sri-lanka/<month>/)
+    # content/pages/sri-lanka-in-<month>.md, with layout: "month" and month: 1 to 12. The team writes the words: the
+    # short answer (the first "##" and its text), "## Where to go in <month>" with a "###" for each weather region
+    # (named as in best-time-to-visit.md), and "## FAQ" with a "###" for each question. Everything with a number in it
+    # comes from the data, so it can't drift from the dial: the rain (content/data/weather-thirds.json, 20 years of
+    # records), the temperatures (content/data/temperatures.json, the Department of Meteorology's stations), what's on
+    # (best-time-to-visit.md and special-days.txt) and the tours at their best. The rain table and the answers are
+    # plain text in the page, for search engines and AI answers, which read text and don't turn dials.
+    MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    HILL_STATIONS = ("Nuwara Eliya", "Bandarawela", "Badulla")
+
+    def month_pages(self):
+        """{month 0-11: its page's address}. A draft counts on this computer (so it can be looked at) but not on the
+        live site, where a draft is only a hidden preview (Site), so nothing links to it until it's published."""
+        if not hasattr(self, "_month_pages"):
+            self._month_pages = {}
+            for p in self.site.pages:
+                m = p.get("month")
+                if p.get("layout") == "month" and isinstance(m, int) and 1 <= m <= 12:
+                    self._month_pages[m - 1] = p["url"]
+        return self._month_pages
+
+    def month_rain(self, rain, m):
+        """From 36 figures of rain (mm a day): month m's early, mid and late figures and about how many mm fall in
+        the whole month."""
+        e, mi, la = rain[m * 3:m * 3 + 3]
+        return e, mi, la, e * 10 + mi * 10 + la * (self.MONTH_DAYS[m] - 20)
+
+    def place_temp(self, p, m):
+        """A destination's usual (day, night, station) in month m, or None (no station close to it in height)."""
+        t = self.site.temps or {}
+        st = t.get("places", {}).get(p["slug"])
+        row = (t.get("stations", {}).get(st) or [None] * 12)[m] if st else None
+        return (row[0], row[1], st) if row and row[0] is not None and row[1] is not None else None
+
+    @staticmethod
+    def plain(s):
+        """HTML -> its text on one line (for the labels for Google)."""
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+    @staticmethod
+    def about_mm(x):
+        return "under 10 mm" if x < 10 else "about %d mm" % (int(x / 10 + .5) * 10)   # halves up: 25 -> 30
+
+    def month_table(self, m):
+        """Every destination's rain early, mid and late in month m (mm a day), about how much in the whole month, and
+        its usual day and night temperature, grouped like the destinations, with a line on the driest, the wettest
+        and the warmth above it."""
+        name, short, lbl = MONTHS[m], MONTHS[m][:3], {"G": "sunny", "M": "mixed", "R": "rainy"}
+        letter = lambda x: "G" if x < SUNNY_MM else "R" if x >= RAINY_MM else "M"
+        same = lambda a, b: re.sub(r"\s+national park$", "", a.lower().replace("’", "'")) == re.sub(r"\s+national park$", "", b.lower().replace("’", "'"))
+        regions = REGION_ORDER + sorted({p.get("region", "") for p in self.site.places} - set(REGION_ORDER))
+        groups = []
+        for region in regions:
+            rows = []
+            for p in self.site.places:
+                if p.get("region", "") != region or not p.get("near"):
+                    continue
+                e, mi, la, tot = self.month_rain(p["near"]["rain"], m)
+                cells = "".join('<td class="mo-r {c}"><span class="mo-dot" aria-hidden="true"></span>{v:.1f} mm'
+                                '<span class="sr"> a day, {l}</span></td>'.format(c=letter(x), v=x, l=lbl[letter(x)])
+                                for x in (e, mi, la))
+                at = p["near"]["name"]
+                tt = self.place_temp(p, m)
+                temp = ('<td class="mo-t">{d}° / {n}°{at}</td>'.format(d=round(tt[0]), n=round(tt[1]), at=(
+                    "<small>at %s</small>" % esc(tt[2])) if not same(tt[2], p.get("name", "")) else "")
+                        if tt else '<td class="mo-t mo-none">–<small>no station this high</small></td>')
+                rows.append('<tr><th scope="row"><a href="{url}">{n}</a>{at}</th>{cells}<td class="mo-tot {c}">{tot}</td>{temp}</tr>'.format(
+                    url=p["url"], n=esc(p.get("name", p["slug"])), cells=cells, c=letter(tot / self.MONTH_DAYS[m]),
+                    tot=esc(self.about_mm(tot)), temp=temp,
+                    at="" if same(at, p.get("name", "")) else "<small>rain records: %s</small>" % esc(at)))
+            if rows:
+                groups.append('<tbody><tr class="mo-gh"><th colspan="6" scope="rowgroup"><span>%s</span></th></tr>%s</tbody>' % (esc(region), "".join(rows)))
+        # the line above: the driest and wettest places (one per set of rain records) and the warmth
+        by_rec = {}
+        for p in self.site.places:
+            n = p.get("near")
+            if n and (id(n) not in by_rec or same(n["name"], p.get("name", ""))):
+                by_rec[id(n)] = p
+        totals = sorted((self.month_rain(p["near"]["rain"], m)[3], p.get("name", p["slug"])) for p in by_rec.values())
+        say = lambda xs, unit="": ", ".join("%s (%s%s)" % (n, self.about_mm(t), unit if i == 0 else "")
+                                             for i, (t, n) in enumerate(xs[:-1])) + " and %s (%s)" % (xs[-1][1], self.about_mm(xs[-1][0]))
+        line = ("In %s the driest places are usually %s. The wettest are %s."
+                % (name, say(totals[:3], " of rain in the month"), say(totals[::-1][:3]))) if len(totals) >= 6 else ""
+        st = (self.site.temps or {}).get("stations", {})
+        lows = sorted(round(r[m][0]) for k, r in st.items() if k not in self.HILL_STATIONS and r[m][0] is not None)
+        if lows and st.get("Nuwara Eliya") and st.get("Bandarawela"):
+            ne, ba = st["Nuwara Eliya"][m], st["Bandarawela"][m]
+            line += (" By day it is about %d–%d °C on the coasts and the plains. The hills are cooler: about %d °C in Ella "
+                     "and %d °C in Nuwara Eliya, where nights drop to about %d °C."
+                     % (lows[0], lows[-1], round(ba[0]), round(ne[0]), round(ne[1])))
+        days = "%d–%d" % (21, self.MONTH_DAYS[m])
+        credit = " · ".join(x for x in (self.site.weather.get("credit"), (self.site.temps or {}).get("credit")) if x)
+        return (
+            '<p class="mo-sum">{line}</p>'
+            '<div class="mo-tw" tabindex="0" role="region" aria-label="Rain and temperature in {name}, place by place"><table class="mo-table">'
+            '<caption class="sr">Rain and temperature in {name}, place by place</caption>'
+            '<thead><tr><th scope="col">Place</th><th scope="col">1–10 {s}<small>rain a day</small></th>'
+            '<th scope="col">11–20 {s}<small>rain a day</small></th><th scope="col">{days} {s}<small>rain a day</small></th>'
+            '<th scope="col">All {name}<small>rain in the month</small></th><th scope="col">Day / night<small>usual °C</small></th></tr></thead>'
+            '{groups}</table></div>'
+            '<p class="mo-key"><span class="G">Sunny: under {a} mm a day</span><span class="M">Mixed: {a}–{b} mm</span>'
+            '<span class="R">Rainy: {b} mm or more</span></p>'
+            '<p class="mo-src">The usual weather, not a forecast. {credit}.</p>'
+        ).format(line=esc(line), name=name, s=short, days=days, groups="".join(groups), a=int(SUNNY_MM), b=int(RAINY_MM),
+                 credit=esc(credit))
+
+    def month_regions(self, m, html_):
+        """The written "### region" notes as cards, each with its places and its weather early, mid and late in the
+        month (the dial's, from the rain records)."""
+        regs = {r["name"].lower(): r for r in self.site.weather["regions"]}
+        lbl, cards = {"G": "Sunny", "M": "Mixed", "R": "Rainy"}, []
+        for head, text in re.findall(r"<h3[^>]*>(.*?)</h3>\s*(.*?)(?=<h3|\Z)", html_, flags=re.S):
+            r = regs.get(self.plain(head).lower())
+            chips = ('<p class="mo-chips">%s</p>' % "".join(
+                '<span class="mo-chip {c}">{w}: {l}</span>'.format(c=c, w=w, l=lbl[c])
+                for w, c in zip(("Early", "Mid", "Late"), r["c36"][m * 3:m * 3 + 3]))) if r else ""
+            cards.append('<article class="mo-reg"><h3>{h}</h3>{p}{chips}<div class="mo-reg-t">{t}</div></article>'.format(
+                h=head, p=('<p class="mo-reg-p">%s</p>' % esc(r["places"])) if r else "", chips=chips, t=text.strip()))
+        return '<div class="mo-regs">%s</div>' % "".join(cards)
+
+    def month_on(self, m):
+        """What's on in month m: the guide's lines for it (best-time-to-visit.md) and the special days that fall in
+        its next coming (special-days.txt: the Poya full moons, the New Year ...)."""
+        events = [e.strip() for e in self.site.weather["events"][m].split(" · ") if e.strip()]
+        days = [d for d in self.special_soon() if int(d[0][5:7]) == m + 1]
+        days = [d for d in days if d[0][:4] == days[0][0][:4]] if days else []
+        nice = lambda d: "{0:%A} {0.day} {0:%B %Y}".format(datetime.date.fromisoformat(d))
+        return (
+            '<div class="mo-on"><ul class="mo-ev">{ev}</ul>{days}</div>'
+        ).format(ev="".join("<li>%s</li>" % esc(e[:1].upper() + e[1:]) for e in events),
+                 days=('<div class="mo-days"><p class="mo-days-k">Dates to know</p><ul>%s</ul></div>' % "".join(
+                     '<li><time datetime="{d}">{n}</time><strong>{t}</strong>{x}</li>'.format(
+                         d=d, n=esc(nice(d)), t=esc(t), x=("<span>%s</span>" % esc(x)) if x else "") for d, t, x in days)) if days else "")
+
+    def month_schema(self, p, faqs, updated):
+        """What the page is, for Google and other search engines (schema.org): an article about Sri Lanka in that
+        month by us, where it sits (Home › Best time to visit › the month) and its questions and answers."""
+        base, w = self.s.get("url", ""), self.site.weather
+        url = base + quote(p["url"], safe="/")
+        org = {"@type": "TravelAgency", "@id": base + "/#org", "name": self.s.get("site_name"), "url": base + "/"}
+        img = p.get("hero_image") or p.get("image") or ""
+        graph = [
+            {"@type": "Article", "headline": p.get("seo_title") or p["title"], "description": p.get("description"),
+             "image": base + img if img.startswith("/") else img, "datePublished": p.get("published") or updated,
+             "dateModified": updated, "author": org, "publisher": org, "mainEntityOfPage": url, "inLanguage": "en",
+             "about": {"@type": "Country", "name": "Sri Lanka"}},
+            {"@type": "BreadcrumbList", "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Home", "item": base + "/"},
+                {"@type": "ListItem", "position": 2, "name": "Best time to visit Sri Lanka", "item": base + w["url"]},
+                {"@type": "ListItem", "position": 3, "name": p["title"], "item": url}]}]
+        if faqs:
+            graph.append({"@type": "FAQPage", "mainEntity": [
+                {"@type": "Question", "name": self.plain(q), "acceptedAnswer": {"@type": "Answer", "text": self.plain(a)}}
+                for q, a in faqs]})
+        return {"@context": "https://schema.org", "@graph": [{k: v for k, v in g.items() if v} for g in graph]}
+
+    def month_page(self, p, html_):
+        """A month's page: (its HTML, its labels for Google). See MONTH_DAYS above for what comes from where."""
+        w, m = self.site.weather, int(p["month"]) - 1
+        name, mp = MONTHS[m], self.month_pages()
+        # the written parts, by their "##" headings: the first is the short answer
+        parts = re.findall(r'<h2(?: id="([\w-]+)")?>(.*?)</h2>(.*?)(?=<h2|\Z)', html_, flags=re.S)
+        answer = parts[0] if parts else ("answer", "Is %s a good time to visit Sri Lanka?" % name, "")
+        where = next((x for x in parts[1:] if self.plain(x[1]).lower().startswith("where to go")), None)
+        faq = next((x for x in parts[1:] if self.plain(x[1]).lower() in ("faq", "questions")), None)
+        others = [x for x in parts[1:] if x is not where and x is not faq]
+        faqs = re.findall(r"<h3[^>]*>(.*?)</h3>\s*(.*?)(?=<h3|\Z)", faq[2], flags=re.S) if faq else []
+        updated = str(p.get("updated") or datetime.date.today().isoformat())
+        try:
+            up = datetime.date.fromisoformat(updated)
+        except ValueError:
+            up = datetime.date.today()
+        st = (self.site.temps or {}).get("stations", {})
+        sunny = [r["name"] for r in w["regions"] if r["code"][m] == "G"]
+        if len(sunny) == len(w["regions"]):
+            facts = [("Sunny", "Almost everywhere")]
+        elif sunny:
+            facts = [("Sunniest", esc(" · ".join(sunny)))]
+        else:   # no region sunny (October, November): the places with the least rain
+            least = sorted((self.month_rain(x["near"]["rain"], m)[3], x.get("name", "")) for x in self.site.places if x.get("near"))
+            facts = [("Least rain", esc(" · ".join(n for _, n in least[:2])))]
+        if st.get("Colombo") and st.get("Nuwara Eliya"):
+            facts.append(("By day", "%d° in Colombo · %d° in Nuwara Eliya" % (round(st["Colombo"][m][0]), round(st["Nuwara Eliya"][m][0]))))
+        facts.append(("Updated", "{0:%B %Y}".format(up)))
+        link = lambda k: mp.get(k) or "%s#%s" % (w["url"], MONTHS[k].lower())
+        prev, nxt = (m - 1) % 12, (m + 1) % 12
+        tours = self.tours_for(m, 6)
+        band = lambda cls, kicker, hid, title, inner, narrow=False: (
+            '<section class="band {c}"><div class="wrap{n}">{k}<h2 id="{i}">{t}</h2>{x}</div></section>'
+        ).format(c=cls, n=" narrow" if narrow else "", k=('<p class="kicker">%s</p>' % esc(kicker)) if kicker else "",
+                 i=hid, t=title, x=inner)
+        body = (
+            self.screen_hero(p["title"], p.get("tagline"), p.get("hero_image") or p.get("image"), back=(w["url"], "Best time to visit"),
+                             facts=facts, focus=p.get("focus"), down=("#page-start", "The short answer"),
+                             pill=DRAFT_PILL if is_draft(p) else "")
+            + band("mo-answer", "The short answer", answer[0] or "answer", answer[1],
+                   '<div class="prose mo-lead">%s</div><p class="mo-upd">Updated %s · %s</p>' % (
+                       answer[2].strip(), "{0.day} {0:%B %Y}".format(up),
+                       "Rain from 20 years of records, temperatures from the Department of Meteorology’s stations"), narrow=True)
+            + band("mist mo-dial", "The monsoon dial", "dial", "Where the sun is in %s" % name,
+                   '<p class="mo-intro">Every district in its usual %s weather, from its own rain records. Switch between early, '
+                   'mid and late %s, or turn the dial to the months either side.</p>%s' % (name, name, self.monsoon_dial(m, fixed=True)))
+            + band("mo-rain", "Place by place", "rain", "Rain and temperature in %s" % name, self.month_table(m))
+            + (band("mist mo-where", "Region by region", where[0] or "where", where[1], self.month_regions(m, where[2])) if where else "")
+            + "".join(band("mo-more", "", x[0] or "more-%d" % i, x[1], '<div class="prose">%s</div>' % x[2], narrow=True)
+                      for i, x in enumerate(others))
+            + band("mo-whats-on", "What’s on", "whats-on", "What’s on in %s" % name, self.month_on(m))
+            + (band("mist mo-tours", "Our tours", "tours", "Tours at their best in %s" % name,
+                    '<div class="grid cards3 tiles">%s</div><p class="mo-all"><a href="/tours/?month=%d#planner">All our tours, best for %s first%s</a></p>'
+                    % ("".join(self.card_tour(t) for t in tours), m + 1, name, ICON["arrow"])) if tours else "")
+            + (band("mo-faq", "Questions", "questions", "%s questions" % name,
+                    '<div class="faq">%s</div>' % "".join("<details><summary>%s</summary><div>%s</div></details>" % (q, a.strip())
+                                                         for q, a in faqs), narrow=True) if faqs else "")
+            + '<section class="band mist mo-end"><div class="wrap"><nav class="mo-nav" aria-label="Other months">'
+              '<a class="mo-prev" href="{pl}">{arrow}<span><small>Before</small>{pn}</span></a>'
+              '<a class="mo-year" href="{year}#months">All twelve months</a>'
+              '<a class="mo-next" href="{nl}"><span><small>After</small>{nn}</span>{arrow}</a></nav>'
+              '<p class="mo-cta"><a class="btn gold" href="/contact-us/#plan" data-month="{m}">Plan my {name} trip{arrow}</a></p>'
+              '</div></section>'.format(pl=link(prev), pn=MONTHS[prev], nl=link(nxt), nn=MONTHS[nxt], year=w["url"], arrow=ICON["arrow"],
+                                        m=m, name=name)
+        )
+        return body, self.month_schema(p, faqs, up.isoformat())
 
     def categories(self):
         cards = []
@@ -3365,7 +3611,7 @@ class Builder:
                 out.append((label, esc(value)))
         return out
 
-    def screen_hero(self, title, tagline=None, image=None, back=None, facts=None, focus=None, down=("#page-start", "Explore")):
+    def screen_hero(self, title, tagline=None, image=None, back=None, facts=None, focus=None, down=("#page-start", "Explore"), pill=""):
         """The first screen of a page, like a tour page's: its photo across the whole screen under the see-through
         header, the tagline in italics and the name big in the middle, and along the bottom a row of facts (if
         any) and a round "scroll down" link. The photo and the words move at different speeds as you scroll
@@ -3374,13 +3620,13 @@ class Builder:
         return (
             '<section class="tour-hero page-top">'
             '<div class="th-bg" aria-hidden="true"><img src="{img}" alt="" fetchpriority="high"{focus}><i class="th-dim"></i></div>'
-            '{back}<div class="wrap th-in">{tag}<h1 class="th-title{long}">{title}</h1></div>'
+            '{back}<div class="wrap th-in">{pill}{tag}<h1 class="th-title{long}">{title}</h1></div>'
             '<div class="wrap"><div class="th-foot{bare}">{facts}<a class="th-down" href="{du}"><span>{dn}</span><i>{arrow}</i></a></div></div>'
             '</section>{anchor}'
         ).format(img=esc(image), focus=' style="object-position:%s"' % esc(focus) if focus else "",
                  back=('<div class="wrap th-top"><a class="th-back" href="%s">%s%s</a></div>' % (esc(back[0]), ICON["arrow"], esc(back[1]))
                        if back else ""),
-                 tag=('<p class="th-tag">%s</p>' % esc(tagline)) if tagline else "", title=esc(title),
+                 tag=('<p class="th-tag">%s</p>' % esc(tagline)) if tagline else "", title=esc(title), pill=pill,
                  long=" long" if len(title) > 34 else " mid" if len(title) > 20 else "",
                  bare="" if row else " bare", facts=('<dl class="th-facts">%s</dl>' % row) if row else "",
                  du=down[0], dn=esc(down[1]), arrow=ICON["arrow"],
@@ -3546,6 +3792,11 @@ class Builder:
         for p in self.site.pages + self.site.draft_pages:
             self.current = p
             body, sections = markdown(p["body"], self.shortcode)
+            if p.get("layout") == "month" and self.site.weather:   # a month's own page (month_page)
+                body, schema = self.month_page(p, body)
+                self.page(p["url"], p.get("seo_title") or p["title"], body, p.get("description"), p.get("hero_image") or p.get("image"),
+                          "month", noindex=bool(p.get("noindex")) or is_draft(p), schema=schema)
+                continue
             if p.get("layout") not in ("wall", "legal"):   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
                 body = wrap_band(body, sections)
             if p.get("layout") == "legal":   # the policy pages draw their own top and columns
