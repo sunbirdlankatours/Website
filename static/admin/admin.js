@@ -3398,8 +3398,6 @@
     const it = id ? trip.items.find(x => x.id === id) : { id: 0, client: '', tour: '', from: '', to: '', photos: [] };
     if (!it) return notFound();
     const here = id ? '#/trips/' + id + '/thanks' : '#/trips/past-guest';
-    const y = new Date(); y.setDate(y.getDate() - 1);
-    const yesterday = isoDay(y); // a past guest's trip is over
     loading('Opening the card…');
     const L = await siteLinks();
     await SunbirdCard.load(imgUrl('/img/emblem.svg'));
@@ -3453,13 +3451,13 @@
     phoneIn.addEventListener('input', changedSoon);
     const form = h('form.ty-form', { autocomplete: 'off', onsubmit: e => e.preventDefault() },
       h('section.card', h('div.card-head', h('h2', 'Who it’s for'),
-        id ? null : h('p.card-help', 'Their names and the days of their trip. When you save the card, they join Client trips with the finished trips.')),
+        id ? null : h('p.card-help', 'Their names and the days of their trip. When you save the card, they join Client trips.')),
         h('div.fields',
           tf('Big words', inp('opening', { placeholder: 'Thank you' })),
           tf('Guest names', inp('names', { placeholder: 'Anna & Tom' })),
           tf('Small line under them', inp('subline', { placeholder: 'for travelling with us' }), 'The guest names go at the end of this line.', true),
           tf('Tour', inp('tour', { list: 'tr-tours', placeholder: 'Pick a tour or type one' }), null, true),
-          tf('First day', inp('from', { type: 'date', max: id ? null : yesterday })), tf('Last day', inp('to', { type: 'date', max: id ? null : yesterday })),
+          tf('First day', inp('from', { type: 'date' })), tf('Last day', inp('to', { type: 'date' })),
           id ? null : tf('Their WhatsApp number', phoneIn, 'Not a must. For the Send on WhatsApp button; they never see it.', true))),
       h('section.card', h('div.card-head', h('h2', 'Photos'),
         h('p.card-help', 'Photos of the guests on their trip. The first one is on the card; their page plays them all as a slideshow. They are kept with this trip, not on the website.')),
@@ -3520,11 +3518,12 @@
       redraw();
     }
     const tool = (label, title, fn, off) => h('button.ty-a-tool', { type: 'button', title, 'aria-label': title, disabled: !!off, onclick: fn }, label);
+    const touchy = window.matchMedia && matchMedia('(hover: none)').matches; // a phone or tablet: no mouse
     function renderAlbum() {
       albumEl.replaceChildren(...st.album.map((p, i) => {
         const im = h('img', { alt: '' });
         urlOf(p).then(u => { im.src = u; }).catch(() => im.classList.add('broken'));
-        return h('div.ty-a' + (i === 0 ? '.first' : ''),
+        return h('div.ty-a' + (i === 0 ? '.first' : ''), { 'data-i': i },
           h('button.ty-a-pic', { type: 'button', title: i ? 'Put this photo on the card' : 'This photo is on the card', onclick: () => move(i, 0) }, im),
           h('span.ty-a-n', i === 0 ? 'On the card' : String(i + 1)),
           p.id || p.local ? null : h('span.ty-a-site', 'Website'),
@@ -3534,11 +3533,116 @@
             tool('×', p.id ? 'Delete this photo' : 'Take it off the card', () => removePhoto(p))));
       }));
       const n = st.album.length;
-      albumCount.textContent = n ? plural(n, 'photo') + ' · the first is on the card, their page plays them all in this order' : 'No photos yet';
+      albumCount.textContent = n ? plural(n, 'photo') + ' · the first is on the card, their page plays them all in this order.'
+        + (n > 1 ? (touchy ? ' Hold a photo, then drag it to move it.' : ' Drag a photo to move it.') : '') : 'No photos yet';
       zoom.value = st.album[0] ? st.album[0].zoom : 1;
       zoom.disabled = !st.album[0];
     }
     function changed() { renderAlbum(); loadImgs(); changedSoon(); }
+
+    // ---- drag a photo to another place in the order: with the mouse at once, with a finger after a short hold
+    // (so a finger can still scroll the page over the photos). The others move aside as it passes.
+    let lift = null, skipClick = false;
+    const tiles = () => [...albumEl.children];
+    function liftPlace(x, y) {
+      const t = lift.tile, ar = albumEl.getBoundingClientRect();
+      t.style.transform = 'translate(' + (x - lift.dx - ar.left - t.offsetLeft) + 'px, ' + (y - lift.dy - ar.top - t.offsetTop) + 'px) scale(1.05)';
+    }
+    function liftStart(tile, x, y) {
+      const ar = albumEl.getBoundingClientRect();
+      lift = { tile, dx: x - ar.left - tile.offsetLeft, dy: y - ar.top - tile.offsetTop };
+      tile.classList.add('lift');
+      albumEl.classList.add('sorting');
+      liftPlace(x, y);
+    }
+    function liftMove(x, y) {
+      const t = lift.tile, ar = albumEl.getBoundingClientRect();
+      // the photo it's over: it takes that place, and the ones between move one along
+      const over = tiles().find(o => {
+        if (o === t) return false;
+        const l = ar.left + o.offsetLeft, tp = ar.top + o.offsetTop;
+        return x >= l && x <= l + o.offsetWidth && y >= tp && y <= tp + o.offsetHeight;
+      });
+      if (over) {
+        const all = tiles(), was = new Map(all.map(o => [o, [o.offsetLeft, o.offsetTop]]));
+        albumEl.insertBefore(t, all.indexOf(t) < all.indexOf(over) ? over.nextSibling : over);
+        all.forEach(o => {
+          if (o === t || !o.animate) return;
+          const [l, tp] = was.get(o), ddx = l - o.offsetLeft, ddy = tp - o.offsetTop;
+          if (ddx || ddy) o.animate([{ transform: 'translate(' + ddx + 'px, ' + ddy + 'px)' }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+        });
+      }
+      liftPlace(x, y);
+    }
+    function liftEnd(cancel) {
+      if (!lift) return;
+      const order = tiles().map(o => Number(o.dataset.i));
+      lift = null;
+      albumEl.classList.remove('sorting');
+      skipClick = true;
+      setTimeout(() => { skipClick = false; }, 0);
+      if (cancel || order.every((v, i) => v === i)) { renderAlbum(); return; } // put back as it was
+      const next = order.map(i => st.album[i]);
+      st.album.splice(0, st.album.length, ...next);
+      changed();
+    }
+    // the mouse (or a pen)
+    albumEl.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch' || e.button !== 0 || lift || st.album.length < 2) return;
+      const tile = e.target.closest('.ty-a');
+      if (!tile || e.target.closest('.ty-a-tool')) return;
+      const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+      const onMove = ev => {
+        if (ev.pointerId !== pid) return;
+        if (!lift) {
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+          try { albumEl.setPointerCapture(pid); } catch (er) { /* fine without */ }
+          liftStart(tile, x0, y0);
+        }
+        liftMove(ev.clientX, ev.clientY);
+      };
+      const onUp = ev => {
+        if (ev.pointerId !== pid) return;
+        albumEl.removeEventListener('pointermove', onMove);
+        albumEl.removeEventListener('pointerup', onUp);
+        albumEl.removeEventListener('pointercancel', onUp);
+        if (lift) liftEnd(ev.type === 'pointercancel');
+      };
+      albumEl.addEventListener('pointermove', onMove);
+      albumEl.addEventListener('pointerup', onUp);
+      albumEl.addEventListener('pointercancel', onUp);
+    });
+    // a finger: hold still a moment, then drag (moving straight away scrolls the page as usual)
+    let hold = null;
+    albumEl.addEventListener('touchstart', e => {
+      if (lift || e.touches.length !== 1 || st.album.length < 2) return;
+      const tile = e.target.closest('.ty-a');
+      if (!tile || e.target.closest('.ty-a-tool')) return;
+      const x0 = e.touches[0].clientX, y0 = e.touches[0].clientY;
+      if (hold) clearTimeout(hold.timer);
+      hold = { x0, y0, timer: setTimeout(() => { hold = null; liftStart(tile, x0, y0); if (navigator.vibrate) navigator.vibrate(12); }, 350) };
+    }, { passive: true });
+    albumEl.addEventListener('touchmove', e => {
+      const p = e.touches[0];
+      if (hold) {
+        if (Math.hypot(p.clientX - hold.x0, p.clientY - hold.y0) > 8) { clearTimeout(hold.timer); hold = null; }
+        return;
+      }
+      if (!lift) return;
+      e.preventDefault(); // the page stays still while a photo is carried
+      liftMove(p.clientX, p.clientY);
+    }, { passive: false });
+    const touchEnd = e => {
+      if (hold) { clearTimeout(hold.timer); hold = null; return; }
+      if (!lift) return;
+      e.preventDefault(); // (no tap on the photo after it's put down)
+      liftEnd(e.type === 'touchcancel');
+    };
+    albumEl.addEventListener('touchend', touchEnd);
+    albumEl.addEventListener('touchcancel', touchEnd);
+    albumEl.addEventListener('contextmenu', e => { if (lift || hold) e.preventDefault(); }); // a long press isn't "save image"
+    albumEl.addEventListener('dragstart', e => e.preventDefault());
+    albumEl.addEventListener('click', e => { if (skipClick) { e.stopPropagation(); e.preventDefault(); } }, true);
     function move(i, j) {
       if (j < 0 || j >= st.album.length || i === j) return;
       const [p] = st.album.splice(i, 1);
@@ -3793,6 +3897,7 @@
     const onKey = e => {
       if (!view.isConnected) { document.removeEventListener('keydown', onKey); return; }
       if (e.key !== 'Escape') return;
+      if (lift) { liftEnd(true); return; } // a photo being dragged goes back
       if (!view.hidden) closeLayer(view);
       else if (!gview.hidden) gX.click();
     };
@@ -3813,9 +3918,8 @@
         if (made) {
           const bad = (text, k) => { toast(text, { bad: true }); form.elements[k].focus(); };
           if (!names) return bad('Write the guest names first.', 'names');
-          if (!st.from || !st.to) return bad('Add the first and last day of their trip: they put the card with the finished trips.', st.from ? 'to' : 'from');
+          if (!st.from || !st.to) return bad('Add the first and last day of their trip.', st.from ? 'to' : 'from');
           if (st.to < st.from) return bad('The last day is before the first day. Please check the dates.', 'to');
-          if (st.to > yesterday) return bad('Their trip isn’t over yet. This is for guests who have been and gone; for a trip that’s still to come, use “New client trip”.', 'to');
         }
         saveBarText.textContent = 'Saving…';
         try {

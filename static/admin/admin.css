@@ -702,6 +702,13 @@ body.has-savebar .toasts { bottom: 92px; }
 .ty-busy { color: var(--blue); font-weight: 600; }
 .ty-album { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin-top: 16px; }
 .ty-album:empty { display: none; }
+/* the photos can be dragged into another order (admin.js: lift…) */
+.ty-album { position: relative; }
+.ty-a { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ty-album .ty-a .ty-a-pic, .ty-album .ty-a.first .ty-a-pic { cursor: grab; }
+.ty-album.sorting, .ty-album.sorting * { cursor: grabbing !important; }
+.ty-a.lift { z-index: 5; box-shadow: 0 14px 30px rgba(12, 52, 96, .3); }
+.ty-a.lift .ty-a-tools { opacity: 0; }
 .ty-a { position: relative; border-radius: var(--radius); overflow: hidden; background: #eaf0f5; aspect-ratio: 4 / 3; }
 .ty-a.first { outline: 3px solid var(--sky); outline-offset: -3px; }
 .ty-a-pic { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
