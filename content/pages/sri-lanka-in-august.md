@@ -8,7 +8,7 @@ tagline: "The Elephant Gathering, the Esala Perahera and dry days in the east"
 description: "Sri Lanka in August: dry in the north, the east and the Cultural Triangle, sunny early in the month on the south-west coast, the Elephant Gathering at Minneriya and the Kandy Esala Perahera."
 hero_image: "/img/tours/kandy-lake-temple-wide.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is August a good time to visit Sri Lanka?

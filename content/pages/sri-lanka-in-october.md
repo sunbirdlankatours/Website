@@ -8,7 +8,7 @@ tagline: "Between the monsoons: afternoon storms almost everywhere, quiet roads 
 description: "Sri Lanka in October: between the two monsoons, with heavy storms almost everywhere, least in the south-east and early in the month on the east coast. Rain and temperatures place by place."
 hero_image: "/img/tours/yala-national-park-day-tour-slider01.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is October a good time to visit Sri Lanka?

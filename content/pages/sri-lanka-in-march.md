@@ -8,7 +8,7 @@ tagline: "Hot and mostly dry, the last good whale weeks, the east coast warming 
 description: "Sri Lanka in March: hot and mostly dry, driest in the north and east, with showers building on the south-west coast and in the hills late in the month. Rain and temperatures place by place."
 hero_image: "/img/tours/whale-watching-day-tour-slider-01.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is March a good time to visit Sri Lanka?

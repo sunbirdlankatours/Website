@@ -8,7 +8,7 @@ tagline: "Dry in the east and the ancient cities, elephants gathering at Minneri
 description: "Sri Lanka in July: dry in the north, the east and the Cultural Triangle, lighter rain on the west coast, and the start of the Elephant Gathering. Rain and temperatures place by place, from 20 years of records."
 hero_image: "/img/about/about-nine-arches.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is July a good time to visit Sri Lanka?

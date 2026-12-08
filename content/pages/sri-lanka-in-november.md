@@ -8,7 +8,7 @@ tagline: "Green, quiet and good value, with rain almost everywhere"
 description: "Sri Lanka in November: rain almost everywhere as the north-east monsoon begins, least in the south-east, with green hills, quiet roads and good prices. Rain and temperatures place by place."
 hero_image: "/img/about/about-stilt-fisherman.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is November a good time to visit Sri Lanka?

@@ -8,7 +8,7 @@ tagline: "The south and west at their best, whales off Mirissa, cool nights in t
 description: "Sri Lanka in January: dry and sunny on the west and south coasts, good in the hills and the Cultural Triangle, rain easing in the east. Rain and temperatures place by place, from 20 years of records."
 hero_image: "/img/about/about-lighthouse-sunset.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is January a good time to visit Sri Lanka?

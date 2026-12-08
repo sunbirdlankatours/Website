@@ -8,7 +8,7 @@ tagline: "Rain in the south-west, dry sun in the east, the north and the ancient
 description: "Sri Lanka in June: almost no rain in the Cultural Triangle, the north and the east coast, monsoon showers in the south-west and the western hills. Rain and temperatures place by place, from 20 years of records."
 hero_image: "/img/about/about-open-sigiriya.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is June a good time to visit Sri Lanka?

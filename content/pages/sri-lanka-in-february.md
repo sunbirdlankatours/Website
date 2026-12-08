@@ -8,7 +8,7 @@ tagline: "The driest month: sunny almost everywhere, from the beaches to the hil
 description: "Sri Lanka in February: usually the driest month of the year, sunny in all four weather regions. Rain and temperatures place by place, from 20 years of records, plus what’s on and the tours at their best."
 hero_image: "/img/about/about-hills.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is February a good time to visit Sri Lanka?

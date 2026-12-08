@@ -8,7 +8,7 @@ tagline: "The south and west dry out, the whale season begins, Christmas on the 
 description: "Sri Lanka in December: the west and south coasts dry out through the month while the north and east have their rainy season. Rain and temperatures place by place, from 20 years of records."
 hero_image: "/img/tours/negombo-lagoon-fishing-day-tour-slider01.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is December a good time to visit Sri Lanka?

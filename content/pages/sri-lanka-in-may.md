@@ -8,7 +8,7 @@ tagline: "The monsoon reaches the south-west, the east coast is sunny, Vesak lig
 description: "Sri Lanka in May: the south-west monsoon brings heavy rain to the west and south coasts, while the east coast is dry and sunny. Rain and temperatures place by place, Vesak and the tours at their best."
 hero_image: "/img/about/about-elephant-road.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is May a good time to visit Sri Lanka?

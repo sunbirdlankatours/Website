@@ -8,7 +8,7 @@ tagline: "A quiet month: dry in the east and the ancient cities, wet in the sout
 description: "Sri Lanka in September: dry in the north, the east coast and the Cultural Triangle, rainy on the west and south coasts, and the end of the Elephant Gathering. Rain and temperatures place by place."
 hero_image: "/img/about/about-elephants.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is September a good time to visit Sri Lanka?

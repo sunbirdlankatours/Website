@@ -8,7 +8,7 @@ tagline: "The east coast opens, storms in the south-west, New Year in mid-April"
 description: "Sri Lanka in April: sunny on the east coast and in the north, afternoon storms in the south-west and the hills, and the Sinhala and Tamil New Year. Rain and temperatures place by place."
 hero_image: "/img/tours/arugam-bay-wide.jpg"
 updated: "2026-12-08"
-draft: true
+draft: false
 ---
 
 ## Is April a good time to visit Sri Lanka?
