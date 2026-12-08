@@ -34,7 +34,12 @@ html { background: var(--paper); }
   touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .g-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 1.4s ease; }
 .g-slide.on { opacity: 1; }
-.g-slide img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 50%; will-change: transform; }
+.g-slide img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: 50% 50%; will-change: transform;
+  pointer-events: none; -webkit-user-drag: none; }
+/* more than one photo: they can be swiped, with a finger or the mouse */
+.g-swipe { cursor: grab; }
+.g-swipe.dragging { cursor: grabbing; }
+.g-swipe.dragging .g-slide { will-change: transform; }
 .g-shade { position: absolute; left: 0; right: 0; bottom: 0; height: 45%; pointer-events: none;
   background: linear-gradient(180deg, rgba(6, 26, 44, 0), rgba(6, 26, 44, .58)); }
 .g-trip { position: absolute; left: 18px; right: 18px; bottom: 36px; text-align: center; color: #fff;

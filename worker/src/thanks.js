@@ -287,7 +287,8 @@ const MARKS = {
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.8 6.1 6.7.7-5 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-5-4.5 6.7-.7z"/></svg>';
 
 // The guests' page: the card, alive. It fits one phone screen: the words take what they need and the photos
-// get the rest, as a slideshow (each photo about 5 seconds with a slow zoom, then a fade; swipe, dots or arrow keys).
+// get the rest, as a slideshow (each photo about 5 seconds with a slow zoom, then a fade; swipe with a finger, the mouse
+// or a trackpad, the dots or the arrow keys).
 function guestPage(env, row, nonce, method, team) {
   const site = siteUrl(env);
   const c = parse(row.thanks, {});
@@ -346,7 +347,7 @@ ${slides[0] ? `<link rel="preload" as="image" href="${esc(slides[0].u)}">\n` : "
 <div class="g-card">
   <header class="g-photo" id="photo" aria-roledescription="slideshow" aria-label="Photos from your trip">
     <div class="g-slides">${slides.map((s, i) => `
-      <div class="g-slide${i === 0 ? " on" : ""}" data-x="${s.x}" data-y="${s.y}" role="group" aria-roledescription="slide" aria-label="Photo ${i + 1} of ${slides.length}"><img src="${esc(s.u)}" alt="" decoding="async"${i > 2 ? ' loading="lazy"' : ""}></div>`).join("")}
+      <div class="g-slide${i === 0 ? " on" : ""}" data-x="${s.x}" data-y="${s.y}" role="group" aria-roledescription="slide" aria-label="Photo ${i + 1} of ${slides.length}"><img src="${esc(s.u)}" alt="" draggable="false" decoding="async"${i > 2 ? ' loading="lazy"' : ""}></div>`).join("")}
     </div>
     <div class="g-shade"></div>
     ${trip.length ? `<p class="g-trip">${trip.map((s, i) => i === trip.length - 1 ? `<span class="g-keep">${esc(s)}</span>` : `<span>${esc(s)} ·</span> `).join("")}</p>` : ""}
@@ -412,33 +413,124 @@ const GUEST_JS = `(function () {
     slide.kb = img.animate([{ transform: 'scale(1.03) translate(0, 0)' }, { transform: 'scale(1.11) translate(' + dx + '%, ' + dy + '%)' }],
       { duration: SHOW + FADE + 600, easing: 'linear', fill: 'forwards' });
   }
-  function go(n) {
-    if (!slides.length) return;
+  // change to photo n: a fade (the slideshow, the dots), or at once when a swipe has already brought it in (slid)
+  function go(n, slid) {
+    if (!slides.length || busy) return;
     var next = (n + slides.length) % slides.length;
-    if (slides[at] !== slides[next]) slides[at].classList.remove('on');
+    if (slid) { quiet(slides[at], false); quiet(slides[next], true); }
+    else {
+      if (slides[at] !== slides[next]) slides[at].classList.remove('on');
+      drift(slides[next], next);
+      slides[next].classList.add('on');
+    }
     at = next;
-    drift(slides[at], at);
-    slides[at].classList.add('on');
     dots.forEach(function (d, i) { d.setAttribute('aria-selected', String(i === at)); });
     plan();
   }
   function plan() {
     clearTimeout(timer);
-    if (slides.length > 1 && !document.hidden) timer = setTimeout(function () { go(at + 1); }, SHOW);
+    if (slides.length > 1 && !document.hidden && !drag && !busy) timer = setTimeout(function () { go(at + 1); }, SHOW);
   }
   document.addEventListener('visibilitychange', plan);
-  // swipe left or right on the photo
-  var x0 = null;
-  photoEl.addEventListener('pointerdown', function (e) { x0 = e.clientX; });
-  photoEl.addEventListener('pointerup', function (e) {
-    if (x0 == null) return;
-    var dx = e.clientX - x0; x0 = null;
-    if (Math.abs(dx) > 40) go(at + (dx < 0 ? 1 : -1));
+
+  // ---- swiping: the photo follows the finger or the mouse, and the next one slides in beside it.
+  // (Trackpads swipe sideways too, and the arrow keys slide.)
+  var drag = null, busy = false;
+  var width = function () { return photoEl.clientWidth || 1; };
+  var other = function (side) { return slides[(at + side + slides.length) % slides.length]; };
+  // a slide put back to its own style (shown or not), with no fade
+  function quiet(s, on) {
+    s.style.transition = 'none';
+    if (on != null) s.classList.toggle('on', on);
+    s.style.opacity = ''; s.style.transform = '';
+    void s.offsetWidth;
+    s.style.transition = '';
+  }
+  function place(s, x, moving) {
+    s.style.transition = moving ? 'transform .42s cubic-bezier(.2, .75, .25, 1)' : 'none';
+    s.style.opacity = '1';
+    s.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+  }
+  // the photo beside this one comes in from that side (1: from the right, the next photo; -1: the one before)
+  function bring(side) {
+    var cur = slides[at], nb = other(side);
+    // any other photo goes at once (one still fading out after the slideshow's last change, or the other side's)
+    slides.forEach(function (s) { if (s !== cur && s !== nb) quiet(s); });
+    if (!nb.style.transform) { quiet(nb); drift(nb, slides.indexOf(nb)); }
+    return nb;
+  }
+  // finish a swipe: on to the photo beside (turn) or back to this one
+  function settle(side, turn) {
+    var cur = slides[at], nb = other(side), w = width();
+    busy = true;
+    place(cur, turn ? -side * w : 0, true);
+    place(nb, turn ? 0 : side * w, true);
+    setTimeout(function () {
+      busy = false;
+      if (turn) go(at + side, true);
+      else { quiet(nb); quiet(cur); plan(); }
+    }, 440);
+  }
+  function slideTo(side) {
+    if (slides.length < 2 || busy || drag) return;
+    clearTimeout(timer);
+    var nb = bring(side);
+    place(slides[at], 0, false);
+    place(nb, side * width(), false);
+    void nb.offsetWidth;
+    settle(side, true);
+  }
+  if (slides.length > 1) photoEl.classList.add('g-swipe');
+  photoEl.addEventListener('dragstart', function (e) { e.preventDefault(); });
+  photoEl.addEventListener('pointerdown', function (e) {
+    if (slides.length < 2 || busy || drag || e.button > 0) return;
+    if (e.target.closest && e.target.closest('.g-dots')) return; // a dot was pressed
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), dx: 0, side: 0, live: false };
+    clearTimeout(timer);
   });
-  photoEl.addEventListener('pointercancel', function () { x0 = null; });
+  photoEl.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.live) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag = null; plan(); return; } // scrolling the page
+      if (Math.abs(dx) < 6) return;
+      drag.live = true;
+      clearTimeout(timer);
+      try { photoEl.setPointerCapture(e.pointerId); } catch (err) { /* fine without */ }
+      photoEl.classList.add('dragging');
+    }
+    e.preventDefault();
+    var side = dx < 0 ? 1 : -1, w = width();
+    if (side !== drag.side) { drag.side = side; bring(side); }
+    drag.dx = dx;
+    place(slides[at], dx, false);
+    place(other(side), dx + side * w, false);
+  });
+  function letGo(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var d = drag; drag = null;
+    photoEl.classList.remove('dragging');
+    if (!d.live) { plan(); return; }
+    var quick = Date.now() - d.t < 320 && Math.abs(d.dx) > 30;
+    settle(d.side, e.type === 'pointerup' && (Math.abs(d.dx) > width() * .2 || quick));
+  }
+  photoEl.addEventListener('pointerup', letGo);
+  photoEl.addEventListener('pointercancel', letGo);
+  // a trackpad's sideways swipe: one photo per swipe (the swipe keeps sending a while after the fingers lift)
+  var wsum = 0, wquiet = 0, wlast = 0;
+  photoEl.addEventListener('wheel', function (e) {
+    if (slides.length < 2 || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    var now = Date.now();
+    if (now < wquiet) { wquiet = Math.max(wquiet, now + 220); return; }
+    if (now - wlast > 300) wsum = 0;
+    wlast = now;
+    wsum += e.deltaX;
+    if (Math.abs(wsum) > 40) { slideTo(wsum > 0 ? 1 : -1); wsum = 0; wquiet = now + 600; }
+  }, { passive: false });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'ArrowRight') go(at + 1);
-    else if (e.key === 'ArrowLeft') go(at - 1);
+    if (e.key === 'ArrowRight') slideTo(1);
+    else if (e.key === 'ArrowLeft') slideTo(-1);
   });
   // a review button tapped: counted for the team (not when the team itself looks, ?team)
   var team = /[?&]team(=|&|$)/.test(location.search), tapUrl = document.body.getAttribute('data-tap');
