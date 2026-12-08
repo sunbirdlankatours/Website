@@ -3077,6 +3077,7 @@
     }
     // which inquiries are booked (the list shows only theirs)
     if (!inq.items) await loadInquiries().catch(e => { inq.error = e; });
+    if (id === 'past-guest') return viewThanks(0); // a card for a past guest: the maker straight away
     if (id) return sub === 'thanks' ? viewThanks(Number(id)) : viewTrip(Number(id));
 
     // ---- a new trip: the guests' details, and the itinerary PDF now or later
@@ -3131,57 +3132,13 @@
     const newCard = h('section.card.tr-new-card', { hidden: !(trip.form || !bookedTrips().length) },
       h('div.card-head', h('h2', 'New client trip'), h('p.card-help', 'For a client who didn’t write through the website. For one who did, send the itinerary from their inquiry and mark it Booked: their details come with it.')), form);
 
-    // ---- a thank-you card for a past guest (who travelled before Client trips was here): only their names and
-    // dates, then straight to the card. The card still needs a trip behind it, for its link, photos and counts;
-    // the dates put it with the finished trips.
-    const y = new Date(); y.setDate(y.getDate() - 1);
-    const yesterday = isoDay(y);
-    const pf = tripFields({});
-    pf.from.max = pf.to.max = yesterday;
-    pf.client.placeholder = 'For example: Anna & Tom';
-    const pmsg = h('span.muted.small');
-    const pmake = h('button.btn.gold', { type: 'submit' }, icon('heart'), 'Make the card');
-    // (novalidate: our own words below, not the browser's "Value must be 12/07/2026 or earlier")
-    const pform = h('form.tr-new', { novalidate: true },
-      h('div.fields',
-        tf('Guest names', pf.client, 'On their card and their page.'),
-        tf('WhatsApp number', pf.phone, 'Not a must. For the Send on WhatsApp button; they never see it.'),
-        tf('First day of their trip', pf.from), tf('Last day', pf.to)),
-      h('div.field.tr-make', pmake, pmsg));
-    pform.addEventListener('submit', async ev => {
-      ev.preventDefault();
-      const v = { client: pf.client.value.trim(), phone: pf.phone.value.trim(), from: pf.from.value, to: pf.to.value };
-      if (!v.client) { toast('Write the guest names first.', { bad: true }); pf.client.focus(); return; }
-      if (!v.from || !v.to) { toast('Add the first and last day of their trip: they put the card with the finished trips.', { bad: true }); (v.from ? pf.to : pf.from).focus(); return; }
-      if (datesWrong(v)) { pf.to.focus(); return; }
-      if (v.to > yesterday) { toast('Their trip isn’t over yet. This is for guests who have been and gone; for a trip that’s still to come, use “New client trip”.', { bad: true }); pf.to.focus(); return; }
-      pmake.disabled = true;
-      pmsg.textContent = 'Making the card…';
-      try {
-        const r = await inqApi('POST', '/api/trips', '', v);
-        trip.items.unshift(r.item);
-        trip.past = false;
-        location.hash = '#/trips/' + r.item.id + '/thanks';
-      } catch (e) {
-        pmake.disabled = false;
-        pmsg.textContent = '';
-        toast(e.message, { bad: true });
-      }
-    });
-    const pastCard = h('section.card.tr-new-card', { hidden: !trip.past },
-      h('div.card-head', h('h2', 'Card for a past guest'), h('p.card-help', 'For guests who travelled before Client trips was here. Only their names and dates: you go straight to the card, and they are kept with the finished trips.')), pform);
-
-    // one of the two forms at a time
-    const openForm = which => {
-      trip.form = which === 'new' && newCard.hidden;
-      trip.past = which === 'past' && pastCard.hidden;
+    const newBtn = h('button.btn.gold', { type: 'button', onclick: () => {
+      trip.form = newCard.hidden;
       newCard.hidden = !trip.form;
-      pastCard.hidden = !trip.past;
-      const [card, first] = trip.form ? [newCard, f.client] : trip.past ? [pastCard, pf.client] : [];
-      if (card) { card.scrollIntoView({ block: 'nearest' }); first.focus(); }
-    };
-    const newBtn = h('button.btn.gold', { type: 'button', onclick: () => openForm('new') }, icon('plus'), 'New client trip');
-    const pastBtn = h('button.btn', { type: 'button', onclick: () => openForm('past') }, icon('heart'), 'Card for a past guest');
+      if (trip.form) { newCard.scrollIntoView({ block: 'nearest' }); f.client.focus(); }
+    } }, icon('plus'), 'New client trip');
+    // a card for a past guest (who travelled before Client trips was here): straight to the card maker
+    const pastBtn = h('a.btn', { href: '#/trips/past-guest' }, icon('heart'), 'Card for a past guest');
 
     // ---- every trip, by where it is
     const q = h('input.search', { type: 'search', placeholder: 'Search names and tours…' });
@@ -3225,7 +3182,6 @@
     main.replaceChildren(page('Website', 'Client trips', lead,
       trip.on ? null : tripsBlocked({ setup: 'kv' }),
       newCard,
-      pastCard,
       h('div.list-bar', chips, h('div.inq-tools.tr-tools', bookedTrips().length > 6 ? q : null, pastBtn, newBtn)),
       list,
       space));
@@ -3436,12 +3392,18 @@
   }
 
   async function viewThanks(id) {
-    const it = trip.items.find(x => x.id === id);
+    // id 0: a card for a past guest (who travelled before Client trips was here). Their trip is made from the card's
+    // names and dates when it's first saved, and the photos wait in this browser till then: leaving without saving
+    // leaves nothing behind.
+    const it = id ? trip.items.find(x => x.id === id) : { id: 0, client: '', tour: '', from: '', to: '', photos: [] };
     if (!it) return notFound();
+    const here = id ? '#/trips/' + id + '/thanks' : '#/trips/past-guest';
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    const yesterday = isoDay(y); // a past guest's trip is over
     loading('Opening the card…');
     const L = await siteLinks();
     await SunbirdCard.load(imgUrl('/img/emblem.svg'));
-    if (location.hash !== '#/trips/' + id + '/thanks') return; // they went somewhere else meanwhile
+    if (location.hash !== here) return; // they went somewhere else meanwhile
 
     // the card: what was saved, or a start made from the trip
     const insta = /instagram\.com\/([^/?#]+)/.exec(L.instagram || '');
@@ -3459,7 +3421,7 @@
     const payload = () => {
       const o = { size: st.size };
       TEXT.concat(CHECK).forEach(k => { o[k] = st[k]; });
-      o.album = st.album.map(p => Object.assign(p.id ? { id: p.id } : { src: p.src }, { cx: +(+p.cx).toFixed(4), cy: +(+p.cy).toFixed(4), zoom: +(+p.zoom).toFixed(3) }));
+      o.album = st.album.map(p => Object.assign(p.id ? { id: p.id } : p.local ? { local: p.local } : { src: p.src }, { cx: +(+p.cx).toFixed(4), cy: +(+p.cy).toFixed(4), zoom: +(+p.zoom).toFixed(3) }));
       o.links = { instagram: L.instagram, facebook: L.facebook, whatsapp: L.whatsapp };
       return o;
     };
@@ -3467,7 +3429,11 @@
 
     // the loaded photos (the card's is the album's first)
     const imgs = new Map();
-    const keyOf = p => (p.id ? 'id:' + p.id : p.src);
+    const keyOf = p => (p.id ? 'id:' + p.id : p.local ? 'local:' + p.local : p.src);
+    // a new guest's photos, kept here until the first save sends them: key -> {blob, w, h, url}
+    const locals = new Map();
+    let localN = 0;
+    const urlOf = p => (p.local ? Promise.resolve(locals.get(p.local).url) : tyPhotoUrl(it.id, p));
     Object.defineProperty(st, 'photo', {
       enumerable: true,
       get() { const p = st.album[0]; return p ? { img: imgs.get(keyOf(p)) || null, cx: p.cx, cy: p.cy, zoom: p.zoom } : {}; },
@@ -3483,14 +3449,18 @@
     const albumCount = h('p.f-help.ty-album-count');
     const zoom = h('input', { type: 'range', name: 'zoom', min: 1, max: 3, step: 0.01, value: 1 });
     const fileIn = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+    const phoneIn = h('input', { type: 'text', autocomplete: 'off', placeholder: 'For example: +44 7700 900123' });
+    phoneIn.addEventListener('input', changedSoon);
     const form = h('form.ty-form', { autocomplete: 'off', onsubmit: e => e.preventDefault() },
-      h('section.card', h('div.card-head', h('h2', 'Who it’s for')),
+      h('section.card', h('div.card-head', h('h2', 'Who it’s for'),
+        id ? null : h('p.card-help', 'Their names and the days of their trip. When you save the card, they join Client trips with the finished trips.')),
         h('div.fields',
           tf('Big words', inp('opening', { placeholder: 'Thank you' })),
           tf('Guest names', inp('names', { placeholder: 'Anna & Tom' })),
           tf('Small line under them', inp('subline', { placeholder: 'for travelling with us' }), 'The guest names go at the end of this line.', true),
           tf('Tour', inp('tour', { list: 'tr-tours', placeholder: 'Pick a tour or type one' }), null, true),
-          tf('First day', inp('from', { type: 'date' })), tf('Last day', inp('to', { type: 'date' })))),
+          tf('First day', inp('from', { type: 'date', max: id ? null : yesterday })), tf('Last day', inp('to', { type: 'date', max: id ? null : yesterday })),
+          id ? null : tf('Their WhatsApp number', phoneIn, 'Not a must. For the Send on WhatsApp button; they never see it.', true))),
       h('section.card', h('div.card-head', h('h2', 'Photos'),
         h('p.card-help', 'Photos of the guests on their trip. The first one is on the card; their page plays them all as a slideshow. They are kept with this trip, not on the website.')),
         h('div.ty-photo-row',
@@ -3540,7 +3510,7 @@
     async function loadImgs() {
       await Promise.all(st.album.map(async p => {
         if (imgs.has(keyOf(p))) return;
-        const url = await tyPhotoUrl(it.id, p).catch(() => null);
+        const url = await urlOf(p).catch(() => null);
         if (!url) return;
         const img = new Image();
         img.src = url;
@@ -3553,11 +3523,11 @@
     function renderAlbum() {
       albumEl.replaceChildren(...st.album.map((p, i) => {
         const im = h('img', { alt: '' });
-        tyPhotoUrl(it.id, p).then(u => { im.src = u; }).catch(() => im.classList.add('broken'));
+        urlOf(p).then(u => { im.src = u; }).catch(() => im.classList.add('broken'));
         return h('div.ty-a' + (i === 0 ? '.first' : ''),
           h('button.ty-a-pic', { type: 'button', title: i ? 'Put this photo on the card' : 'This photo is on the card', onclick: () => move(i, 0) }, im),
           h('span.ty-a-n', i === 0 ? 'On the card' : String(i + 1)),
-          p.id ? null : h('span.ty-a-site', 'Website'),
+          p.id || p.local ? null : h('span.ty-a-site', 'Website'),
           h('div.ty-a-tools',
             tool('‹', 'Move earlier', () => move(i, i - 1), i === 0),
             tool('›', 'Move later', () => move(i, i + 1), i === st.album.length - 1),
@@ -3586,6 +3556,7 @@
         s.album = s.album.filter(a => a.id !== p.id);
         snap = JSON.stringify(s);
       }
+      if (p.local) { URL.revokeObjectURL(locals.get(p.local).url); locals.delete(p.local); }
       const i = st.album.indexOf(p);
       if (i >= 0) st.album.splice(i, 1);
       changed();
@@ -3600,11 +3571,19 @@
         busy.textContent = 'Adding photo ' + (n + 1) + ' of ' + list.length + '…';
         try {
           const pic = await prepareImage(list[n], 'guests', 'jpg');
-          const r = await tripSend('/api/trips/photo', '?id=' + it.id, pic.blob, { w: pic.w, h: pic.h }, null, 'image/jpeg');
-          Object.assign(it, r.item);
-          tyUrls.set(it.id + '/' + r.photo.id, Promise.resolve(URL.createObjectURL(pic.blob)));
-          const at = st.album.findIndex(p => !p.id);
-          st.album.splice(at < 0 ? st.album.length : at, 0, { id: r.photo.id, cx: 0.5, cy: 0.5, zoom: 1 });
+          let add;
+          if (it.id) {
+            const r = await tripSend('/api/trips/photo', '?id=' + it.id, pic.blob, { w: pic.w, h: pic.h }, null, 'image/jpeg');
+            Object.assign(it, r.item);
+            tyUrls.set(it.id + '/' + r.photo.id, Promise.resolve(URL.createObjectURL(pic.blob)));
+            add = { id: r.photo.id };
+          } else { // a new guest: kept here until the first save
+            const key = 'p' + (++localN);
+            locals.set(key, { blob: pic.blob, w: pic.w, h: pic.h, url: URL.createObjectURL(pic.blob) });
+            add = { local: key };
+          }
+          const at = st.album.findIndex(p => !p.id && !p.local);
+          st.album.splice(at < 0 ? st.album.length : at, 0, Object.assign(add, { cx: 0.5, cy: 0.5, zoom: 1 }));
           changed();
         } catch (e) { failed++; last = e; console.warn(e); }
       }
@@ -3821,16 +3800,41 @@
 
     // ---- saving: the words and photo order, then the small picture WhatsApp shows with the link
     const ed = {
-      isDirty: () => !it.thanks || JSON.stringify(payload()) !== snap,
+      isDirty: () => (it.id && !it.thanks) || JSON.stringify(payload()) !== snap || (!it.id && !!phoneIn.value.trim()),
       discard: async () => {
-        if (!await confirmBox('Discard your changes?', it.thanks ? 'The card goes back to how it was last saved.' : 'Nothing of this card is kept (photos you uploaded stay with the trip).', 'Discard changes', true)) return;
-        if (!it.thanks) { setEditor(null); location.hash = '#/trips/' + it.id; return; }
+        if (!await confirmBox('Discard your changes?', it.thanks ? 'The card goes back to how it was last saved.'
+          : it.id ? 'Nothing of this card is kept (photos you uploaded stay with the trip).' : 'Nothing of this card is kept.', 'Discard changes', true)) return;
+        if (!it.thanks) { setEditor(null); location.hash = it.id ? '#/trips/' + it.id : '#/trips'; return; }
         viewThanks(id);
       },
       save: async () => {
-        const first = !it.thanks;
+        const first = !it.thanks, made = !it.id;
+        const names = String(st.names || '').trim();
+        if (made) {
+          const bad = (text, k) => { toast(text, { bad: true }); form.elements[k].focus(); };
+          if (!names) return bad('Write the guest names first.', 'names');
+          if (!st.from || !st.to) return bad('Add the first and last day of their trip: they put the card with the finished trips.', st.from ? 'to' : 'from');
+          if (st.to < st.from) return bad('The last day is before the first day. Please check the dates.', 'to');
+          if (st.to > yesterday) return bad('Their trip isn’t over yet. This is for guests who have been and gone; for a trip that’s still to come, use “New client trip”.', 'to');
+        }
         saveBarText.textContent = 'Saving…';
         try {
+          if (!it.id) { // a past guest: their trip, from the card
+            const r = await inqApi('POST', '/api/trips', '', { client: names, tour: String(st.tour || '').trim(), from: st.from, to: st.to, phone: phoneIn.value.trim() });
+            Object.assign(it, r.item);
+            trip.items.unshift(it);
+          }
+          // photos still waiting here go up first, in their order
+          for (const p of st.album.filter(a => a.local)) {
+            const w = locals.get(p.local);
+            const r = await tripSend('/api/trips/photo', '?id=' + it.id, w.blob, { w: w.w, h: w.h }, null, 'image/jpeg');
+            Object.assign(it, r.item);
+            tyUrls.set(it.id + '/' + r.photo.id, Promise.resolve(w.url));
+            imgs.set('id:' + r.photo.id, imgs.get('local:' + p.local));
+            locals.delete(p.local);
+            delete p.local;
+            p.id = r.photo.id;
+          }
           const o = payload();
           Object.assign(it, (await inqApi('PATCH', '/api/trips/thanks', '', { id: it.id, thanks: o })).item);
           snap = JSON.stringify(o);
@@ -3845,15 +3849,21 @@
             console.warn(e);
             toast('The card is saved, but not its picture for WhatsApp’s link preview: ' + e.message, { bad: true });
           }
-          toast(first ? 'Card saved, and their page is up. Send it from the trip page.' : 'Card saved. Their page shows it now.', { link: ['Back to the trip', '#/trips/' + it.id] });
+          toast(made ? 'Card saved, and their page is up. They’re with the finished trips in Client trips now.'
+            : first ? 'Card saved, and their page is up. Send it from the trip page.' : 'Card saved. Their page shows it now.',
+            { link: [made ? 'Send it' : 'Back to the trip', '#/trips/' + it.id] });
+          // a new guest's card has its own address from now on
+          if (location.hash !== '#/trips/' + it.id + '/thanks') { location.replace('#/trips/' + it.id + '/thanks'); return; }
         } catch (e) { toast(e.message, { bad: true }); }
         saveBarText.textContent = 'You have unsaved changes';
         refreshSaveBar();
       },
     };
 
-    const back = h('a', { href: '#/trips/' + it.id }, tripName(it));
-    main.replaceChildren(page(back, 'Thank-you card', 'Photos of them and a few words. Save it, then send it from the trip page: they get their own page with the photos as a slideshow, and the card as a picture for WhatsApp or print.',
+    const back = id ? h('a', { href: '#/trips/' + it.id }, tripName(it)) : h('a', { href: '#/trips' }, 'Client trips');
+    main.replaceChildren(page(back, id ? 'Thank-you card' : 'Card for a past guest', id
+      ? 'Photos of them and a few words. Save it, then send it from the trip page: they get their own page with the photos as a slideshow, and the card as a picture for WhatsApp or print.'
+      : 'Make their card here: names, dates, photos and a few words. Save it, then send it: they get their own page with the photos as a slideshow, and the card as a picture for WhatsApp or print.',
       it.put_away ? h('div.note', h('b', 'This trip is put away. '), 'Its photos were deleted; new ones can be added.') : null,
       h('div.ty-wrap', form,
         h('aside.ty-side',
