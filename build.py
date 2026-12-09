@@ -635,6 +635,8 @@ class Site:
     def load_dir(self, name):
         items = []
         d = os.path.join(CONTENT, name)
+        if not os.path.isdir(d):  # git keeps no empty folders: no blog posts yet = no content/posts on GitHub
+            return items
         for f in sorted(os.listdir(d)):
             if f.endswith(".md"):
                 meta, body = read_md(os.path.join(d, f))
