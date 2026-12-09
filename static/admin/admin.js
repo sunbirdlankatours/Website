@@ -474,11 +474,20 @@
     },
     destinations: {
       dir: 'content/destinations/', title: 'Destinations', one: 'destination', body: 'place', folder: 'places',
-      label: m => m.name, sub: m => [m.region, m.tagline].filter(Boolean).join(' · '),
-      url: (m, slug) => '/destinations/' + slug + '/', canAdd: true,
-      intro: 'One page per place, at /destinations/<name>/.',
+      // a file with "in: <a place's file name>" is a sight inside that place (build.py build_sights), with its page
+      // under the place's: /destinations/ella/nine-arches-bridge/
+      label: m => m.name, sub: m => [m.in ? 'Sight in ' + placeName(m.in) : m.region, m.tagline].filter(Boolean).join(' · '),
+      url: (m, slug) => '/destinations/' + (m.in ? String(m.in).trim().toLowerCase() + '/' : '') + slug + '/', canAdd: true, drafts: true,
+      intro: 'One page per place, at /destinations/<name>/. A sight inside a place (a waterfall, a viewpoint) has “Inside” set and its page at /destinations/<place>/<name>/.',
+      // the fields only a sight uses sit together under "Sight page", open on a sight's page (detailsCard)
+      sightFields: ['in', 'other_names', 'time', 'effort', 'train_ride'],
       fields: [
         ['name', 'Place name', 'text'],
+        ['in', 'Inside', 'text', 'For a sight inside one of the destinations: that destination’s file name, for example “ella”. Leave it empty for a destination.'],
+        ['other_names', 'Other names', 'text', 'Other ways people write it, with commas: “Rawana Falls, Ravana Ella”. Tours that use any of them show on its page.'],
+        ['time', 'Time needed', 'text', 'For example “1–2 hours”. Shown at the top of the sight’s page.'],
+        ['effort', 'How hard', 'text', 'For example “Easy walk” or “Steep climb, 45 minutes”.'],
+        ['train_ride', 'Train window', 'select', 'Shows the moving window onto the train to Ella, with a button to the full ride. For sights near the hill country line.', [['', 'No'], ['yes', 'Yes']]],
         ['tagline', 'Tagline', 'text'],
         ['image', 'Main photo', 'photo', 'Destination photos are tall portraits.'],
         ['region', 'Region', 'select', 'Groups the places on the Destinations page.', REGIONS.map(r => [r, r])],
@@ -486,7 +495,7 @@
         ['map', 'Map pin', 'text', 'Latitude, longitude. For example “6.8667, 81.0466” (right-click the place in Google Maps to copy it).'],
         ['order', 'Position in lists', 'number'],
       ],
-      template: (title) => `---\nname: "${title}"\ntagline: ""\nimage: ""\norder: 50\nregion: "Hill country"\ndistrict: ""\nmap: ""\n---\n\nA few sentences about ${title}.\n\n**Hidden gems**\n\n- A hidden gem\n\n**Best time to visit:** \n`,
+      template: (title) => `---\nname: "${title}"\ntagline: ""\nimage: ""\norder: 50\nregion: "Hill country"\ndistrict: ""\nmap: ""\n# a new destination stays off the website until you press Publish on its page\ndraft: true\n---\n\nA few sentences about ${title}.\n\n**Hidden gems**\n\n- A hidden gem\n\n**Best time to visit:** \n`,
     },
     categories: {
       dir: 'content/categories/', title: 'Tour categories', one: 'category', body: 'text', folder: 'tours',
@@ -559,13 +568,15 @@
   const tourList = () => filesIn('content/tours/').filter(f => f.path.endsWith('.md'))
     .map(f => ({ slug: stem(f.path), ...docMeta(f.path) }))
     .sort((a, b) => ((+a.order || 999) - (+b.order || 999)) || String(a.title || a.slug).localeCompare(String(b.title || b.slug)));
-  const placeNames = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md'))
-    .map(f => docMeta(f.path).name).filter(Boolean).sort();
+  // the destinations (not the sights inside them, which have "in: <place>")
+  const placeDocs = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md'))
+    .map(f => ({ slug: stem(f.path), m: docMeta(f.path) })).filter(d => !String(d.m.in || '').trim());
+  const placeNames = () => placeDocs().map(d => d.m.name).filter(Boolean).sort();
+  // a destination's name from its file name ("ella" -> "Ella"), for a sight's line in the list
+  const placeName = slug => { const d = placeDocs().find(x => x.slug === String(slug).trim().toLowerCase()); return d && d.m.name || slug; };
   // the places for a day's place box: the name as itineraries write it ("Yala", not "Yala National Park"), and its region
-  const placeList = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md')).map(f => {
-    const m = docMeta(f.path);
-    return { name: String(m.name || '').replace(/\s+National Park$/, ''), region: m.region || '' };
-  }).filter(p => p.name).sort((a, b) => a.name.localeCompare(b.name));
+  const placeList = () => placeDocs().map(({ m }) => ({ name: String(m.name || '').replace(/\s+National Park$/, ''), region: m.region || '' }))
+    .filter(p => p.name).sort((a, b) => a.name.localeCompare(b.name));
 
   // A day's place: type, and pick from our destinations (names that start with what you typed come first). A day
   // that travels is "Kandy → Ella": typing -> makes the arrow, and the list then offers the next place. (The
@@ -1779,10 +1790,11 @@
       }
     };
     const wideType = t => ['photo', 'textarea', 'themes', 'list'].includes(t);
+    const sight = [];   // (destinations) the fields only a sight uses
     for (const [key, label, type, help, opts] of col.fields) {
       shown.add(key);
       const e = fmEntry(doc, key);
-      fields.push(field(label, help || (e && e.help) || '', control(key, type, opts), wideType(type)));
+      ((col.sightFields || []).includes(key) ? sight : fields).push(field(label, help || (e && e.help) || '', control(key, type, opts), wideType(type)));
     }
     doc.entries.filter(e => e.key && !shown.has(e.key) && !(col.drafts && e.key === 'draft')).forEach(e => {
       const type = inferType(e.key, e.isList ? e.items : e.value);
@@ -1790,6 +1802,12 @@
       ((col.advanced || []).includes(e.key) ? advanced : fields).push(f);
     });
     const box = h('section.card.details', h('div.card-head', h('h2', 'Details')), h('div.fields', fields));
+    if (sight.length) {
+      const fe = fmEntry(doc, 'in');
+      const more = h('details.advanced', h('summary', 'Sight page (a waterfall, a viewpoint … inside a destination)'), h('div.fields', sight));
+      more.open = !!(fe && String(fe.value || '').trim());
+      box.append(more);
+    }
     if (advanced.length) box.append(h('details.advanced', h('summary', 'Advanced'), h('div.fields', advanced)));
     return box;
   }

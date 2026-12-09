@@ -503,7 +503,17 @@ class Site:
         if LIVE:
             self.draft_tours = [t for t in self.tours if is_draft(t)]
             self.tours = [t for t in self.tours if not is_draft(t)]
-        self.places = self.load_dir("destinations")
+        # destinations (content/destinations): the places, and the sights inside them. A file with "in: <a place's
+        # file name>" is a sight (Nine Arches Bridge, "in: ella"): a page of its own under its place's, but not one
+        # of the places on the map and in the lists (see the sights below). A draft ("draft: true") is kept off the
+        # live site like a tour: only its hidden preview is there.
+        found = self.load_dir("destinations")
+        self.places = [p for p in found if not str(p.get("in", "")).strip()]
+        self.sights = [p for p in found if str(p.get("in", "")).strip()]
+        self.draft_places = []
+        if LIVE:
+            self.draft_places = [p for p in self.places if is_draft(p)]
+            self.places = [p for p in self.places if not is_draft(p)]
         self.posts = sorted(self.load_dir("posts"), key=lambda p: p["date"], reverse=True)
         self.pages = self.load_dir("pages")
         # a page marked "draft: true" (like Kurutu gee while it's being made): the same, a hidden preview when live
@@ -608,8 +618,10 @@ class Site:
         self.places.sort(key=lambda p: (p.get("order", 99), p.get("name", "")))
         # destinations: one page each at /destinations/<file name>/. "map" is "latitude, longitude" (the pin on the
         # island), "district" picks the weather (its weather region in best-time-to-visit.md), "region" groups them
-        for p in self.places:
+        for p in self.places + self.draft_places:
             p.setdefault("url", "/destinations/%s/" % p["slug"])
+            if p in self.draft_places:
+                p["url"] = "/preview" + p["url"]
             ll = [float(x) for x in str(p.get("map", "")).split(",") if x.strip()]
             p["ll"] = ll if len(ll) == 2 else None
             # its weather: the nearest rain records (its own, for most), else its district's
@@ -621,6 +633,21 @@ class Site:
                 print("Warning: %s names a district with no weather: %s" % (p["slug"], p["district"]))
             # the name as itineraries write it ("Wilpattu", not "Wilpattu National Park")
             p["short"] = re.sub(r"\s+National Park$", "", p.get("name", ""))
+        # sights: one page each at /destinations/<its place>/<file name>/ (Builder.build_sights), which its place's
+        # page leads to. Its pin is its own "map", else its place's; its region and weather are its place's.
+        by_slug = {p["slug"]: p for p in self.places + self.draft_places}
+        for sg in self.sights:
+            sg["in"] = str(sg["in"]).strip().lower()
+            parent = sg["parent"] = by_slug.get(sg["in"])
+            if not parent:
+                print("Warning: sight %s is in “%s”, which isn't a destination: it gets no page" % (sg["slug"], sg["in"]))
+                continue
+            sg.setdefault("url", "%s%s/" % (parent["url"], sg["slug"]))
+            if LIVE and is_draft(sg) and not sg["url"].startswith("/preview/"):
+                sg["url"] = "/preview" + sg["url"]
+            ll = [float(x) for x in str(sg.get("map", "")).split(",") if x.strip()]
+            sg["ll"] = ll if len(ll) == 2 else parent["ll"]
+            sg["region"], sg["season"], sg["short"] = parent.get("region"), parent.get("season"), sg.get("name", "")
         self.ver = self.asset_version()
         self.year = datetime.date.today().year
 
@@ -747,6 +774,8 @@ ICON = {
     "users": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>',
     "arrow": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
     "globe": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3Z"/></svg>',
+    "shirt": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 3.5 6l2 4.5L8 9.6V21h8V9.6l2.5.9 2-4.5L15 3a3 3 0 0 1-6 0Z"/></svg>',
+    "ticket": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4Z"/><path d="M15 6v2M15 11v2M15 16v2"/></svg>',
     "sun": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
     "cloud-sun": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2v1.5M2.5 8.5H4M4.4 3.9l1.06 1.06M13.6 3.9l-1.06 1.06M6.4 11.3A3.6 3.6 0 1 1 12.4 7.4"/><path d="M9 20.5h8.5a3.5 3.5 0 0 0 .3-7 5 5 0 0 0-9.5 1.4A2.8 2.8 0 0 0 9 20.5Z"/></svg>',
     "rain": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.5 1.8A3.2 3.2 0 0 0 7 15Z"/><path d="m8.5 18-1 3M12.5 18l-1 3M16.5 18l-1 3"/></svg>',
@@ -1256,6 +1285,10 @@ class Builder:
                 pins.append('<span class="isle-pin here" %s><span>%s</span></span>' % (where, esc(p["name"])))
             else:
                 pins.append('<span class="isle-dot" %s></span>' % where)
+        # a sight (or a draft place, on the live site) isn't one of the places: its own pin, named
+        if here is not None and not any(p is here for p in self.site.places) and here.get("ll"):
+            x, y = self.pin_xy(here["ll"])
+            pins.append('<span class="isle-pin here" style="left:%.2f%%;top:%.2f%%"><span>%s</span></span>' % (x, y, esc(here["name"])))
         return ('<figure class="isle%s"%s><img src="/img/sri-lanka.svg" alt="" width="%d" height="%d">%s</figure>'
                 % ("" if here is None else " small", ' aria-hidden="true"' if here is not None else ' aria-label="Map of Sri Lanka"',
                    self.site.map["width"], self.site.map["height"], "".join(pins)))
@@ -2222,14 +2255,15 @@ class Builder:
                  text=esc(p.get("dial_text") or ""), phone=esc(p.get("dial_text_phone") or p.get("dial_text") or ""),
                  dial=self.monsoon_dial())
 
-    def ella_ride(self):
+    def ella_ride(self, p=None):
         """{{ella-ride}} on the home page: a wide train window onto the hill country line. The sky, the mountains,
         the tea hills and the trackside drift past on their own, each at its own speed (site.css .er-*), and the
         invitation to ride the whole way, scroll by scroll, on /ella-train/ (static/ella-train/) sits on the view
         itself. The pictures are the ride's own; site.js loads them once the section is near and lets them move
         only while it is on screen.
-        Its words are in content/pages/home.md (ride_kicker, ride_title, ride_text, ride_time)."""
-        p = self.current
+        Its words are in content/pages/home.md (ride_kicker, ride_title, ride_text, ride_time). A sight's page shows
+        it too, with "train_ride: yes" (build_sights passes its words as p)."""
+        p = p or self.current
         base = 0.7   # how fast the trackside passes, in window heights a second; the rest move slower, as in the ride
         layers = (   # name, picture, width, height, top and height (in window heights), speed (share of the trackside's)
             ("sky", "sky-loop.webp", 1764, 1018, -0.06, 1.12, 0.012),
@@ -4127,11 +4161,67 @@ class Builder:
                                '<a class="ci-more" href="/tours/">See all tours</a>' % ICON["arrow"]))
             self.page(c["url"], c["title"], html_, c.get("description"), c.get("image"), "page")
 
+    @staticmethod
+    def place_parts(html_):
+        """A destination's or a sight's file (as HTML) in its parts: the opening text, the short line that leads the
+        hidden gems, the gems, the photos under **Top attractions** [(src, name)] and the "**Label:** text" lines
+        {label: text}."""
+        gems_html = re.search(r"<p><strong>Hidden gems</strong></p>\s*<ul>(.*?)</ul>", html_, flags=re.S)
+        gems = re.findall(r"<li>(.*?)</li>", gems_html.group(1), flags=re.S) if gems_html else []
+        photos = [(src, re.sub(r"[:\s]+$", "", cap)) for src, cap in
+                  re.findall(r'<figure><img src="([^"]+)"[^>]*><figcaption>(.*?)</figcaption></figure>', html_)]
+        info = dict(re.findall(r"<p><strong>([^<]+?):</strong>\s*(.*?)</p>", html_, flags=re.S))
+        intro = html_
+        for rx in (r"<p><strong>Hidden gems</strong></p>\s*<ul>.*?</ul>", r"<p><strong>Top attractions</strong></p>",
+                   r'<div class="gallery[^"]*">.*?</div>', r"<p><strong>[^<]+?:</strong>.*?</p>"):
+            intro = re.sub(rx, "", intro, flags=re.S)
+        # a short plain line just before the gems ("Ella's best-kept secrets await beyond the trails.") leads them
+        paras = re.findall(r"<p>.*?</p>", intro, flags=re.S)
+        lead = ""
+        if paras and "<" not in paras[-1][3:-4] and len(paras[-1]) < 120:
+            lead = paras[-1][3:-4]
+            intro = intro.replace(paras[-1], "")
+        return intro, lead, gems, photos, info
+
+    def sights_in(self, p):
+        """The sights inside place p that its page leads to: all of them on this computer; on the live site only
+        the published ones (a draft sight is only a hidden preview there, linked from nowhere)."""
+        return [s for s in self.site.sights if s.get("parent") is p and not (LIVE and is_draft(s))]
+
+    @staticmethod
+    def names_of(sg):
+        """A sight's name and its other names ("other_names", by commas), as tours and town pages write them."""
+        return [sg.get("name", "")] + [x.strip() for x in str(sg.get("other_names", "")).split(",") if x.strip()]
+
+    @staticmethod
+    def name_rx(n):
+        """A name as a pattern that finds it in words: any case, a straight or curly apostrophe or none."""
+        return r"(?<![\w-])%s(?![\w-])" % re.sub(r"'", "['’]?", re.escape(n.replace("’", "'")))
+
+    def sight_for(self, kids, src, cap):
+        """The sight a town page's photo (src, caption) or hidden gem (cap) shows: one of the town's own first, else
+        one of another town's (Ella's "Lipton Seat" photo is Haputale's Lipton's Seat)."""
+        shown = [s for s in self.site.sights if s.get("parent") and not (LIVE and is_draft(s))]
+        for group in (kids, [s for s in shown if s not in kids]):
+            for s in group:
+                if (src and s.get("image") == src) or any(self.same_name(n, cap) for n in self.names_of(s)):
+                    return s
+        return None
+
+    @staticmethod
+    def same_name(a, b):
+        """Two names for one sight ("The Nine Arches Bridge", "Nine Arches Bridge"; "Little Adams Peak")."""
+        def bare(x):
+            x = re.sub(r"<[^>]+>", "", str(x))
+            return re.sub(r"[^a-z0-9]+", "", re.sub(r"^\s*the\s+", "", x, flags=re.I).lower())
+        return bare(a) == bare(b)
+
     def build_places(self):
         """One page per destination at /destinations/<file name>/, made from the parts of its file: the opening
         text, **Hidden gems** (a list), **Top attractions** (photos), and the "**Best time to visit:**",
         "**Where to stay:**" ... lines. The photos are small portraits, so the page is laid out around tall
-        pictures (none of them is stretched across the screen)."""
+        pictures (none of them is stretched across the screen). A top attraction or hidden gem with a page of its
+        own (a sight, build_sights) leads there; a sight not among them joins the photos."""
         mp = self.site.map
         if mp:
             os.makedirs(os.path.join(OUT, "img"), exist_ok=True)
@@ -4140,25 +4230,16 @@ class Builder:
                 f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}"><g fill="#d3e4ec" stroke="#f6fafc" '
                         'stroke-width="1.4" stroke-linejoin="round">{d}</g></svg>'.format(
                             w=mp["width"], h=int(mp["height"]), d="".join('<path d="%s"/>' % x["d"] for x in mp["districts"])))
-        for p in self.site.places:
+        for p in self.site.places + self.site.draft_places:
             self.current = p
             html_, _ = markdown(p["body"])
-            # the parts
-            gems_html = re.search(r"<p><strong>Hidden gems</strong></p>\s*<ul>(.*?)</ul>", html_, flags=re.S)
-            gems = re.findall(r"<li>(.*?)</li>", gems_html.group(1), flags=re.S) if gems_html else []
-            photos = [(src, re.sub(r"[:\s]+$", "", cap)) for src, cap in
-                      re.findall(r'<figure><img src="([^"]+)"[^>]*><figcaption>(.*?)</figcaption></figure>', html_)]
-            info = dict(re.findall(r"<p><strong>([^<]+?):</strong>\s*(.*?)</p>", html_, flags=re.S))
-            intro = html_
-            for rx in (r"<p><strong>Hidden gems</strong></p>\s*<ul>.*?</ul>", r"<p><strong>Top attractions</strong></p>",
-                       r'<div class="gallery[^"]*">.*?</div>', r"<p><strong>[^<]+?:</strong>.*?</p>"):
-                intro = re.sub(rx, "", intro, flags=re.S)
-            # a short plain line just before the gems ("Ella's best-kept secrets await beyond the trails.") leads them
-            paras = re.findall(r"<p>.*?</p>", intro, flags=re.S)
-            lead = ""
-            if paras and "<" not in paras[-1][3:-4] and len(paras[-1]) < 120:
-                lead = paras[-1][3:-4]
-                intro = intro.replace(paras[-1], "")
+            intro, lead, gems, photos, info = self.place_parts(html_)
+            kids = self.sights_in(p)
+            sight_rows = []   # [(src, name, its sight or None)]
+            for src, cap in photos:
+                sight_rows.append((src, cap, self.sight_for(kids, src, cap)))
+            sight_rows += [(k["image"], esc(k["name"]), k) for k in kids
+                           if k.get("image") and not any(k is r[2] for r in sight_rows)]
             tours = self.place_tours(p)
             same = [q for q in self.site.places if q.get("region") == p.get("region") and q is not p]
             best = month_runs(p["season"]) if p["season"] else ""
@@ -4169,12 +4250,13 @@ class Builder:
             hero = (
                 '<section class="dest-hero"><div class="wrap dh-grid"><div class="dh-text">'
                 '<nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> <span>›</span> <a href="/destinations/">Destinations</a>'
-                ' <span>›</span> <span>{name}</span></nav>'
+                ' <span>›</span> <span>{name}</span></nav>{pill}'
                 '<p class="ci-kicker">{region}</p><h1>{name}</h1><p class="dh-tag">{tag}</p>'
                 '<p class="dh-facts">{best}{count}</p>'
                 '<p class="dh-btns"><a class="btn gold" href="/contact-us/#plan">Plan a trip with {name}{arrow}</a>{see}</p></div>'
                 '<div class="dh-photos" aria-hidden="true">{stack}</div></div></section>'
             ).format(name=name, region=esc(p.get("region", "Sri Lanka")), tag=esc(p.get("tagline", "")),
+                     pill=DRAFT_PILL if is_draft(p) else "",
                      best=('<span>%sBest %s</span>' % (ICON["sun"], best)) if best else "",
                      count=('<span>%s%d tour%s stop%s here</span>' % (ICON["compass"], len(tours), "" if len(tours) == 1 else "s",
                                                                       "s" if len(tours) == 1 else "")) if tours else "",
@@ -4190,8 +4272,8 @@ class Builder:
                      note=info.get("Best time to visit", ""))
             body = '<section class="band dest-intro"><div class="wrap di-grid"><div class="prose">%s</div>%s</div></section>' % (intro.strip(), glance)
 
-            # 3. top attractions: a row of tall photos you slide through
-            if photos:
+            # 3. top attractions: a row of tall photos you slide through; one with a page of its own leads there
+            if sight_rows:
                 body += (
                     '<section class="band dest-sights"><div class="wrap"><div class="ds-head"><div>'
                     '<p class="ci-kicker">Top attractions</p><h2>What to see in {name}</h2></div>'
@@ -4202,17 +4284,23 @@ class Builder:
                          # (Sigiriya: the Kurutu gee banner under its Mirror Wall photo, see kurutu_banner)
                          wall=self.kurutu_banner() if str(p.get("kurutu_banner", "")).lower() in ("yes", "true", "1") else "",
                          items="".join(
-                    '<li><figure><span class="ds-ph"><img src="{src}" alt="{cap}" loading="lazy"></span>'
-                    '<figcaption><span class="ds-n">{n:02d}</span>{cap}</figcaption></figure></li>'.format(src=esc(s), cap=c, n=i + 1)
-                    for i, (s, c) in enumerate(photos)))
+                    ('<li class="ds-go"><a href="{url}" data-pt="{alt}"><figure><span class="ds-ph"><img src="{src}" alt="{alt}" loading="lazy"></span>'
+                     '<figcaption><span class="ds-n">{n:02d}</span><span class="ds-cap">{cap}<small>Visitor guide{arrow}</small></span>'
+                     '</figcaption></figure></a></li>' if k else
+                     '<li><figure><span class="ds-ph"><img src="{src}" alt="{cap}" loading="lazy"></span>'
+                     '<figcaption><span class="ds-n">{n:02d}</span>{cap}</figcaption></figure></li>').format(
+                        src=esc(s), cap=c, alt=re.sub(r"<[^>]+>", "", c), n=i + 1, url=k["url"] if k else "", arrow=ICON["arrow"])
+                    for i, (s, c, k) in enumerate(sight_rows)))
 
-            # 4. hidden gems: a numbered list ("Name – what it is")
+            # 4. hidden gems: a numbered list ("Name – what it is"); one with a page of its own leads there
             if gems:
                 rows = []
                 for i, g in enumerate(gems):
                     head, rest = (re.split(r"\s+[–-]\s+", g, maxsplit=1) + [""])[:2]
+                    k = self.sight_for(kids, None, head)
+                    head = '<a href="%s">%s</a>' % (k["url"], head.strip()) if k else head.strip()
                     rows.append('<li><span class="dg-n">{n:02d}</span><span class="dg-t{solo}">{h}</span>{r}</li>'.format(
-                        n=i + 1, solo="" if rest else " solo", h=head.strip(), r=('<span class="dg-d">%s</span>' % rest.strip()) if rest else ""))
+                        n=i + 1, solo="" if rest else " solo", h=head, r=('<span class="dg-d">%s</span>' % rest.strip()) if rest else ""))
                 body += (
                     '<section class="band dest-gems"><div class="wrap dgm-grid"><div class="dgm-say">'
                     '<p class="ci-kicker">Off the beaten track</p><h2>Hidden gems</h2>{lead}</div>'
@@ -4259,7 +4347,143 @@ class Builder:
             first = re.search(r"<p>(.*?)</p>", intro, flags=re.S)
             desc = re.sub(r"<[^>]+>", "", first.group(1)) if first else p.get("tagline", "")
             desc = desc if len(desc) <= 155 else desc[:155].rsplit(" ", 1)[0] + "…"
-            self.page(p["url"], "%s, Sri Lanka" % p["name"], hero + body, desc, p.get("image"), "place")
+            self.page(p["url"], "%s, Sri Lanka" % p["name"], hero + body, desc, p.get("image"), "place", noindex=is_draft(p))
+
+    @staticmethod
+    def fact_card(label, text):
+        """One of the "Visiting …" boxes on a sight's page: an icon for what it answers, its label, its first sentence
+        set big when it is short ("Come early.", "About 2 km from Ella."), and the rest under it."""
+        low = label.lower()
+        icon = ("pin" if re.search(r"get there|getting|reach|where", low) else
+                "ticket" if re.search(r"ticket|fee|price|cost|entry", low) else
+                "clock" if re.search(r"how long|hard|time needed|duration", low) else
+                "sun" if re.search(r"when|best time|season|weather", low) else
+                "shirt" if re.search(r"wear|dress|cloth", low) else "compass")
+        text, big = text.strip(), ""
+        m = re.match(r"(.+?[.!?])((?:</mark>)?)\s+(\S.*)$", text, flags=re.S)
+        if m and len(re.sub(r"<[^>]+>", "", m.group(1))) <= 48:
+            big, text = re.sub(r"\.$", "", m.group(1)) + m.group(2), m.group(3)
+        return ('<div class="sa-card"><span class="sa-ic">%s</span><h3 class="sa-k">%s</h3>%s<p class="sa-t">%s</p></div>'
+                % (ICON[icon], esc(label), ('<p class="sa-big">%s</p>' % big) if big else "", text))
+
+    def build_sights(self):
+        """One page per sight (a destination file with "in: <its place>", see Site) at /destinations/<place>/<sight>/.
+        Its file is written like a destination's, so the admin panel edits it the same way: the opening text, more
+        photos under **Top attractions**, and "**Label:** text" lines, which here answer what visitors search for
+        ("**How to get there:**", "**When to go:**", "**How long and how hard:**", "**Tickets and tips:**"). The
+        short facts at the top are its "time" and "effort". Words in "[check: …]" are ones the team still checks:
+        highlighted on this computer and on a draft's preview; a published page that still has one warns."""
+        base = self.s.get("url", "")
+        for sg in self.site.sights:
+            parent = sg.get("parent")
+            if not parent:
+                continue
+            self.current = sg
+            draft = is_draft(sg) or is_draft(parent)
+            html_, _ = markdown(sg["body"])
+            if LIVE and not draft and "[check:" in html_:
+                print("Warning: %s is on the website with words still marked [check: ...]" % sg["slug"])
+            html_ = re.sub(r"\[check:\s*(.*?)\]",
+                           (lambda m: m.group(1)) if LIVE and not draft else
+                           (lambda m: '<mark class="chk" title="The team checks this before it goes live">%s</mark>' % m.group(1)),
+                           html_, flags=re.S)
+            intro, lead, gems, photos, info = self.place_parts(html_)
+            if lead and not gems:   # (a short last line only leads the gems when there are some)
+                intro += "<p>%s</p>" % lead
+            name, pname, purl = esc(sg["name"]), esc(parent["name"]), parent["url"]
+            # tours: the ones whose days name the sight, else the ones that stop at its place
+            rx = "|".join(self.name_rx(n) for n in self.names_of(sg))
+            named = [t for t in self.site.tours if re.search(rx, t["title"] + "\n" + t["body"], flags=re.I)]
+            tours = named or self.place_tours(parent)
+            best = month_runs(sg["season"]) if sg.get("season") else ""
+            stack = [s for s in [sg.get("image")] + [s for s, _ in photos if s != sg.get("image")] if s][:3]
+            facts = "".join('<span>%s%s</span>' % (ICON[icon], esc(sg[key])) for key, icon in (("time", "clock"), ("effort", "compass"))
+                            if str(sg.get(key, "")).strip())
+            facts += ('<span>%sBest %s</span>' % (ICON["sun"], best)) if best else ""
+
+            # 1. opening: the name beside its photos (with no photo yet, the name alone)
+            hero = (
+                '<section class="dest-hero sight-hero{noph}"><div class="wrap dh-grid"><div class="dh-text">'
+                '<nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> <span>›</span> <a href="/destinations/">Destinations</a>'
+                ' <span>›</span> <a href="{purl}">{pname}</a> <span>›</span> <span>{name}</span></nav>{pill}'
+                '<p class="ci-kicker">In <a href="{purl}">{pname}</a> · {region}</p><h1>{name}</h1><p class="dh-tag">{tag}</p>'
+                '<p class="dh-facts">{facts}</p>'
+                '<p class="dh-btns"><a class="btn gold" href="/contact-us/#plan">Plan my trip{arrow}</a>{see}</p></div>'
+                '{photos}</div></section>'
+            ).format(name=name, pname=pname, purl=purl, region=esc(sg.get("region") or "Sri Lanka"), tag=esc(sg.get("tagline", "")),
+                     pill=DRAFT_PILL if draft else "", facts=facts, arrow=ICON["arrow"], noph="" if stack else " no-ph",
+                     see='<a class="ci-more" href="#tours">See the tours</a>' if tours else "",
+                     photos=('<div class="dh-photos n%d" aria-hidden="true">%s</div>' % (len(stack), "".join(
+                         '<span class="dh-ph"><img src="%s" alt=""%s></span>' % (esc(s), "" if i == 0 else ' loading="lazy"')
+                         for i, s in enumerate(stack)))) if stack else "")
+
+            # 2. the opening text, with where it is and the weather of its place beside it
+            glance = (
+                '<aside class="dest-glance">{map}<div class="dg-when"><p class="ci-kicker">When to go</p>{strip}'
+                '<p class="dg-note">The weather in {pname} through the year.</p></div></aside>'
+            ).format(map=self.isle(sg), strip=self.month_strip(sg["season"]) if sg.get("season") else "", pname=pname)
+            body = '<section class="band dest-intro"><div class="wrap di-grid"><div class="prose">%s</div>%s</div></section>' % (intro.strip(), glance)
+
+            # the train window onto the line to Ella (as on the home page), for a sight on the hill country line
+            if str(sg.get("train_ride", "")).strip().lower() in ("yes", "true", "1"):
+                ride = {"ride_kicker": "The hill country line", "ride_title": "Ride the train to *Ella*",
+                        "ride_text": "About seven hours from Kandy through tea country, mountains and misty tunnels. "
+                                     "Ride it here first, one scroll at a time.",
+                        "ride_time": "Kandy → Ella · about 7 hours"}
+                ride.update({k: v for k, v in sg.items() if k.startswith("ride_") and str(v).strip()})
+                body += self.ella_ride(ride)
+
+            # 3. what visitors ask: the "**Label:** text" lines, each a fact card
+            if info:
+                body += ('<section class="band sight-ask"><div class="wrap"><div class="dt-head"><p class="ci-kicker">Before you go</p>'
+                         '<h2>Visiting {name}</h2></div><div class="sa-grid">{cards}</div></div></section>').format(
+                    name=name, cards="".join(self.fact_card(k, v) for k, v in info.items()))
+
+            # 4. hidden gems nearby, if the file lists any (as on a destination page)
+            if gems:
+                rows = []
+                for i, g in enumerate(gems):
+                    head, rest = (re.split(r"\s+[–-]\s+", g, maxsplit=1) + [""])[:2]
+                    rows.append('<li><span class="dg-n">{n:02d}</span><span class="dg-t{solo}">{h}</span>{r}</li>'.format(
+                        n=i + 1, solo="" if rest else " solo", h=head.strip(), r=('<span class="dg-d">%s</span>' % rest.strip()) if rest else ""))
+                body += ('<section class="band dest-gems"><div class="wrap dgm-grid"><div class="dgm-say">'
+                         '<p class="ci-kicker">Nearby</p><h2>Hidden gems</h2>{lead}</div><ol class="dgm-list">{rows}</ol></div></section>'
+                         ).format(lead='<p>%s</p>' % lead if lead else "", rows="".join(rows))
+
+            # 5. tours
+            if tours:
+                body += ('<section class="band mist dest-tours" id="tours"><div class="wrap"><div class="dt-head"><p class="ci-kicker">Tours</p>'
+                         '<h2>{title}</h2><p class="dt-text">Every tour is private and can be changed: more time here, '
+                         'less somewhere else.</p></div><div class="grid cards3 tiles">{cards}</div></div></section>'
+                         ).format(title=("Tours that visit %s" % name) if named else ("Tours that stop in %s" % pname),
+                                  cards="".join(self.card_tour(t) for t in tours))
+            else:
+                body += ('<section class="band mist dest-tours" id="tours"><div class="wrap"><div class="dt-head"><p class="ci-kicker">Tours</p>'
+                         '<h2>Add {name} to your trip</h2><p class="dt-text">Tell us you’d like to go and we’ll plan the days around it.</p>'
+                         '<p class="dt-btns"><a class="btn gold" href="/contact-us/#plan">Plan my trip{arrow}</a></p></div></div></section>'
+                         ).format(name=name, arrow=ICON["arrow"])
+
+            # 6. more in its place: the place itself and its other sights
+            more = [self.place_card(parent)] + [self.place_card(s) for s in self.sights_in(parent) if s is not sg and s.get("image")][:3]
+            body += ('<section class="band dest-more"><div class="wrap"><div class="ds-head"><div><p class="ci-kicker">Nearby</p>'
+                     '<h2>More in {pname}</h2></div><a class="ci-more" href="{purl}">All of {pname}</a></div>'
+                     '<div class="dm-cards">{cards}</div></div></section>').format(pname=pname, purl=purl, cards="".join(more))
+
+            first = re.search(r"<p>(.*?)</p>", intro, flags=re.S)
+            desc = re.sub(r"<[^>]+>", "", first.group(1)) if first else sg.get("tagline", "")
+            desc = desc if len(desc) <= 155 else desc[:155].rsplit(" ", 1)[0] + "…"
+            # for Google: a tourist attraction inside its place, and the way down to it
+            spot = {"@type": "TouristAttraction", "name": sg["name"], "url": base + sg["url"], "description": desc,
+                    "containedInPlace": {"@type": "Place", "name": "%s, Sri Lanka" % parent["name"], "url": base + purl}}
+            if sg.get("image"):
+                spot["image"] = base + sg["image"]
+            if len([x for x in str(sg.get("map", "")).split(",") if x.strip()]) == 2:   # its own pin, not its town's
+                spot["geo"] = {"@type": "GeoCoordinates", "latitude": sg["ll"][0], "longitude": sg["ll"][1]}
+            crumbs = {"@type": "BreadcrumbList", "itemListElement": [
+                {"@type": "ListItem", "position": i + 1, "name": n, "item": base + u}
+                for i, (n, u) in enumerate([("Destinations", "/destinations/"), (parent["name"], purl), (sg["name"], sg["url"])])]}
+            self.page(sg["url"], "%s, %s" % (sg["name"], parent["name"]), hero + body, desc, sg.get("image"), "place",
+                      noindex=draft, schema={"@context": "https://schema.org", "@graph": [spot, crumbs]})
 
     def build_posts(self):
         for n, p in enumerate(self.site.posts):
@@ -4525,6 +4749,7 @@ def main():
     b.build_tours()
     b.build_categories()
     b.build_places()
+    b.build_sights()
     b.build_posts()
     n_red = b.build_redirects()
     n = b.build_extras()
