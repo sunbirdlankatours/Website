@@ -476,11 +476,11 @@
       dir: 'content/destinations/', title: 'Destinations', one: 'destination', body: 'place', folder: 'places',
       // a file with "in: <a place's file name>" is a sight inside that place (build.py build_sights), with its page
       // under the place's: /destinations/ella/nine-arches-bridge/
-      label: m => m.name, sub: m => [m.in ? 'Sight in ' + placeName(m.in) : m.region, m.tagline].filter(Boolean).join(' · '),
+      label: m => m.name, sub: m => [isThemeDoc(m) ? 'Theme page' : m.in ? 'Sight in ' + placeName(m.in) : m.region, m.tagline].filter(Boolean).join(' · '),
       url: (m, slug) => '/destinations/' + (m.in ? String(m.in).trim().toLowerCase() + '/' : '') + slug + '/', canAdd: true, drafts: true,
-      intro: 'One page per place, at /destinations/<name>/. A sight inside a place (a waterfall, a viewpoint) has “Inside” set and its page at /destinations/<place>/<name>/.',
+      intro: 'One page per place, at /destinations/<name>/. A sight inside a place (a waterfall, a viewpoint) has “Inside” set and its page at /destinations/<place>/<name>/. A theme page (Waterfalls, Ramayana places) gathers places from all over the island: each place is a “### Name” heading in its text.',
       // the fields only a sight uses sit together under "Sight page", open on a sight's page (detailsCard)
-      sightFields: ['in', 'other_names', 'time', 'effort', 'train_ride'],
+      sightFields: ['in', 'other_names', 'time', 'effort', 'train_ride', 'theme'],
       fields: [
         ['name', 'Place name', 'text'],
         ['in', 'Inside', 'text', 'For a sight inside one of the destinations: that destination’s file name, for example “ella”. Leave it empty for a destination.'],
@@ -488,6 +488,7 @@
         ['time', 'Time needed', 'text', 'For example “1–2 hours”. Shown at the top of the sight’s page.'],
         ['effort', 'How hard', 'text', 'For example “Easy walk” or “Steep climb, 45 minutes”.'],
         ['train_ride', 'Train window', 'select', 'Shows the moving window onto the train to Ella, with a button to the full ride. For sights near the hill country line.', [['', 'No'], ['yes', 'Yes']]],
+        ['theme', 'Theme page', 'select', 'A page of places from all over the island on one theme. Under its opening text, each place is a “### Name” heading with a photo, a few sentences and lines like “**Near:** Ella”, “**Height:** 25 m” and “**Map:** 6.84, 81.05”.', [['', 'No'], ['yes', 'Yes']]],
         ['tagline', 'Tagline', 'text'],
         ['image', 'Main photo', 'photo', 'Destination photos are tall portraits.'],
         ['region', 'Region', 'select', 'Groups the places on the Destinations page.', REGIONS.map(r => [r, r])],
@@ -569,8 +570,9 @@
     .map(f => ({ slug: stem(f.path), ...docMeta(f.path) }))
     .sort((a, b) => ((+a.order || 999) - (+b.order || 999)) || String(a.title || a.slug).localeCompare(String(b.title || b.slug)));
   // the destinations (not the sights inside them, which have "in: <place>")
+  const isThemeDoc = m => ['yes', 'true', '1'].includes(String(m.theme || '').trim().toLowerCase());
   const placeDocs = () => filesIn('content/destinations/').filter(f => f.path.endsWith('.md'))
-    .map(f => ({ slug: stem(f.path), m: docMeta(f.path) })).filter(d => !String(d.m.in || '').trim());
+    .map(f => ({ slug: stem(f.path), m: docMeta(f.path) })).filter(d => !String(d.m.in || '').trim() && !isThemeDoc(d.m));
   const placeNames = () => placeDocs().map(d => d.m.name).filter(Boolean).sort();
   // a destination's name from its file name ("ella" -> "Ella"), for a sight's line in the list
   const placeName = slug => { const d = placeDocs().find(x => x.slug === String(slug).trim().toLowerCase()); return d && d.m.name || slug; };
@@ -1804,8 +1806,9 @@
     const box = h('section.card.details', h('div.card-head', h('h2', 'Details')), h('div.fields', fields));
     if (sight.length) {
       const fe = fmEntry(doc, 'in');
-      const more = h('details.advanced', h('summary', 'Sight page (a waterfall, a viewpoint … inside a destination)'), h('div.fields', sight));
-      more.open = !!(fe && String(fe.value || '').trim());
+      const te = fmEntry(doc, 'theme');
+      const more = h('details.advanced', h('summary', 'Sight or theme page (a waterfall inside a destination; waterfalls all over the island)'), h('div.fields', sight));
+      more.open = !!(fe && String(fe.value || '').trim()) || !!(te && String(te.value || '').trim());
       box.append(more);
     }
     if (advanced.length) box.append(h('details.advanced', h('summary', 'Advanced'), h('div.fields', advanced)));

@@ -24,6 +24,16 @@ From ancient cities and misty tea country to wild national parks and golden beac
 {{places:list}}
 :::
 
+::: band
+~ Sri Lanka by theme
+
+## Places that share a story
+
+Waterfalls in the hills, or the places linked with the Ramayana: each page gathers them from all over the island, with a map and the tours that visit them.
+
+{{place-themes}}
+:::
+
 ::: band mist
 ## Not sure where to start?
 
