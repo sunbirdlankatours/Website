@@ -2568,10 +2568,11 @@ mark.chk { padding: 0 .2em; border-radius: 3px; background: #fde8a6; color: inhe
 .th-k a:hover { text-decoration-color: currentColor; }
 .band .wrap .th-stop h3 { margin: 0 0 .45em; font: 400 clamp(2rem, 3.2vw, 2.8rem)/1.05 var(--serif); color: #1f3a4a; text-wrap: balance; }
 .th-text > p { color: #4a6170; }
-.th-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 22px 0 0; }
-.th-facts > div { padding: 14px 16px; border-radius: 10px; background: #f3f8fa; }
-.th-facts dt { margin: 0 0 4px; font: 600 .68rem/1.3 var(--body); letter-spacing: .18em; text-transform: uppercase; color: var(--brand-blue); }
-.th-facts dd { margin: 0; font-size: .92rem; line-height: 1.5; color: #1f3a4a; }
+/* a stop's short facts (only inside a theme stop: the first screen of tours and pages has its own .th-facts) */
+.th-text .th-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 22px 0 0; }
+.th-text .th-facts > div { padding: 14px 16px; border-radius: 10px; background: #f3f8fa; }
+.th-text .th-facts dt { margin: 0 0 4px; font: 600 .68rem/1.3 var(--body); letter-spacing: .18em; text-transform: uppercase; color: var(--brand-blue); }
+.th-text .th-facts dd { margin: 0; font-size: .92rem; line-height: 1.5; color: #1f3a4a; }
 .th-go { margin-top: 22px; }
 .th-plan .wrap { max-width: 760px; text-align: center; }
 .th-plan h2 { color: #fff; }
