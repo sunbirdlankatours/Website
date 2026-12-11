@@ -17,7 +17,10 @@ import math
 import os
 import re
 import shutil
+import sys
 from urllib.parse import quote
+
+import business_profile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONTENT = os.path.join(ROOT, "content")
@@ -4994,6 +4997,7 @@ def main():
     b.build_sights()
     b.build_themes()
     b.build_posts()
+    business_profile.build(b, sys.modules[__name__])   # /profile/, for travel agents
     n_red = b.build_redirects()
     n = b.build_extras()
     # the admin panel (/admin/) saves to this GitHub repository when it runs on the live site,
@@ -5012,6 +5016,7 @@ def main():
     base = os.environ.get("SITE_BASE_PATH", "")
     if apply_base_path(base):
         print("Links adjusted to work from the sub-folder %s" % base)
+    business_profile.make_pdf(b, sys.modules[__name__])
 
 
 if __name__ == "__main__":

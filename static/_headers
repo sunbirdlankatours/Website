@@ -18,6 +18,10 @@
   Cache-Control: no-store
   X-Robots-Tag: noindex
 
+# the business profile (and its PDF) is for the travel agents we send it to, not for search engines
+/profile/*
+  X-Robots-Tag: noindex
+
 # Cloudflare's own test address for the site (<project>.pages.dev) stays out of search engines,
 # so it never competes with the real one, sunbirdtours.lk
 https://:project.pages.dev/*

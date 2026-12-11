@@ -526,6 +526,60 @@
       advanced: ['url'],
       template: (title, slug, date) => `---\ntitle: "${title}"\ndate: "${date}"\nurl: "/${date.replace(/-/g, '/')}/${slug}/"\ncategory: ""\nimage: ""\nsummary: ""\n---\n\nStart writing here.\n`,
     },
+    // the business profile for travel agents: one file, changed at #/profile (business_profile.py makes the page at
+    // /profile/ and its PDF). Its fields sit in one card for each of its pages ("groups", detailsCard).
+    profile: {
+      dir: 'content/profile/', title: 'Business profile', one: 'business profile', body: 'none', folder: 'about', home: '#/profile',
+      label: () => 'Business profile', sub: () => 'What we send to travel agents: six pages about Sunbird, as a link and as a PDF.', url: () => '/profile/',
+      top: () => profileSend(),
+      groups: [
+        ['Page 1 · Cover', '', [
+          ['cover_title', 'Big title', 'text', 'A | starts a new line.'],
+          ['cover_text', 'Line under it', 'text'],
+          ['cover_photo', 'Photo', 'photo'],
+          ['numbers', 'Numbers under the photo', 'list', 'Each one: number | words. {tripadvisor_rating} and {tripadvisor_reviews} come from Settings.'],
+        ]],
+        ['Page 2 · Who we are', 'A box left empty is left out of the profile. The address and phone numbers come from Settings.', [
+          ['who_title', 'Title', 'text'],
+          ['who_text', 'Opening words', 'textarea'],
+          ['licence_no', 'SLTDA licence number', 'text', 'Agents check this first.'],
+          ['company_no', 'Company registration number', 'text', 'For example “PV 12345”.'],
+          ['awards', 'Awards', 'text', 'Their names and years.'],
+          ['team', 'Our team', 'text', 'For example “8 in the office, 12 driver-guides and 10 vehicles”.'],
+          ['worked_with', 'Agents and companies we’ve worked with', 'text'],
+          ['who_photo', 'Photo', 'photo'],
+          ['rohana_note', 'About Rohana', 'textarea'],
+          ['rohana_quote', 'Rohana’s own words', 'textarea'],
+        ]],
+        ['Page 3 · What we do', '', [
+          ['do_title', 'Title', 'text'],
+          ['do_photo', 'Photo', 'photo'],
+          ['services', 'Services', 'list', 'Each one: name | a sentence. Six fit the page.'],
+          ['vehicles', 'Vehicles', 'list', 'Each one: name | how many guests. Three fit the page.'],
+          ['hotels', 'Hotels', 'list', 'Each one: photo | name | place. Four fit the page.'],
+        ]],
+        ['Page 4 · Where we go', 'The map, and the good months of each area, come from the website.', [
+          ['where_title', 'Title', 'text'],
+          ['where_text', 'Opening words', 'textarea'],
+          ['tours', 'Tours to start from', 'tours', 'Seven fit the page.'],
+        ]],
+        ['Page 5 · Why trust us', '', [
+          ['trust_title', 'Title', 'text'],
+          ['trust_photo', 'Photo', 'photo'],
+          ['quotes', 'Guests’ words', 'list', 'Each one: a few words | the guest’s name as in Guest reviews, which is where their words come from. Four fit the page.'],
+          ['care_title', 'Title at the bottom', 'text'],
+          ['care', 'How we travel', 'list', 'Each one: name | a sentence. Three fit the page.'],
+        ]],
+        ['Page 6 · How to work with us', 'The people and their numbers come from Representatives and Settings.', [
+          ['work_title', 'Title', 'text'],
+          ['steps', 'Steps', 'list', 'Each one: name | a sentence. Three fit the page.'],
+          ['ask_title', 'Title of the list', 'text'],
+          ['ask', 'What to send us for a quote', 'list'],
+          ['work_photo', 'Photo', 'photo'],
+        ]],
+      ],
+      get fields() { return this.groups.flatMap(g => g[2]); },
+    },
   };
 
   const LISTS = {
@@ -655,6 +709,7 @@
     ['#/dashboard', 'Dashboard', 'chart'],
     ['#/inquiries', 'Inquiries', 'mail'],
     ['#/trips', 'Client trips', 'link'],
+    ['#/profile', 'Business profile', 'page'],
     ['#/team', 'Team', 'user'],
     ['#/photos', 'Photos', 'photo'],
     null,
@@ -1537,6 +1592,9 @@
     };
   }
 
+  // a file that is all fields (the business profile): its empty text stays as it is
+  const noBody = body => ({ value: () => body, view: () => [] });
+
   // ====================================================================== views
   function page(kicker, title, sub, ...kids) {
     return h('div.page', h('header.page-head', h('div', kicker ? h('p.kicker', kicker) : null, h('h1', title), sub ? h('p.lead', sub) : null)), kids);
@@ -1652,7 +1710,7 @@
 
     const build = t => {
       ed.doc = parseDoc(t);
-      const fn = col.body === 'tour' ? tourBody : col.body === 'place' ? placeBody : textBody;
+      const fn = col.body === 'tour' ? tourBody : col.body === 'place' ? placeBody : col.body === 'none' ? noBody : textBody;
       ed.body = fn(ed.doc.body, changedSoon, col.folder);
     };
     build(text);
@@ -1729,7 +1787,7 @@
           : 'Not live yet: visitors can’t see it. Preview shows it as they will.')
           : 'Live on the website') : null;
       const head = h('header.page-head',
-        h('div', h('p.kicker', h('a', { href: '#/c/' + key }, col.title), ' / ', ed.isNew ? 'New' : basename(path)),
+        h('div', col.home ? null : h('p.kicker', h('a', { href: '#/c/' + key }, col.title), ' / ', ed.isNew ? 'New' : basename(path)),
           h('h1', col.label(m) || slug), col.sub(m) ? h('p.lead', col.sub(m)) : null, state),
         h('div.head-actions',
           url && !ed.isNew ? (col.drafts
@@ -1746,7 +1804,8 @@
         ta.addEventListener('input', () => { ed.rawText = ta.value; autoGrow(ta); changedSoon(); });
         content = [h('div.note', 'This is the whole file as text. The part between the --- lines holds the settings; keep each setting on one line.'), ta];
       } else {
-        content = [detailsCard(ed), ...ed.body.view(col)];
+        // (the top card is made once, so what's typed in it stays when the form is drawn again)
+        content = [col.top ? (ed.top = ed.top || col.top()) : null, detailsCard(ed), ...ed.body.view(col)];
       }
       const dl = h('datalist#dl-places', placeNames().map(n => h('option', { value: n })));
       main.replaceChildren(h('div.page.doc', head, content, dl));
@@ -1787,22 +1846,28 @@
         case 'date': return textInput(val, set, { type: 'date' });
         case 'select': return selectInput(opts || [], val, set);
         case 'themes': return themesField(val, set);
+        case 'tours': return toursField(Array.isArray(val) ? val.join(', ') : val, set);
         case 'list': return listField(Array.isArray(val) ? val : val ? [val] : [], set);
         default: return textInput(val, set);
       }
     };
-    const wideType = t => ['photo', 'textarea', 'themes', 'list'].includes(t);
+    const wideType = t => ['photo', 'textarea', 'themes', 'list', 'tours'].includes(t);
     const sight = [];   // (destinations) the fields only a sight uses
     for (const [key, label, type, help, opts] of col.fields) {
       shown.add(key);
       const e = fmEntry(doc, key);
       ((col.sightFields || []).includes(key) ? sight : fields).push(field(label, help || (e && e.help) || '', control(key, type, opts), wideType(type)));
     }
-    doc.entries.filter(e => e.key && !shown.has(e.key) && !(col.drafts && e.key === 'draft')).forEach(e => {
+    doc.entries.filter(e => e.key && !col.groups && !shown.has(e.key) && !(col.drafts && e.key === 'draft')).forEach(e => {
       const type = inferType(e.key, e.isList ? e.items : e.value);
       const f = field(humanize(e.key), e.help, control(e.key, type), wideType(type));
       ((col.advanced || []).includes(e.key) ? advanced : fields).push(f);
     });
+    if (col.groups) { // (the business profile) a card for each group of fields
+      let at = 0;
+      return col.groups.map(([title, help, list]) => h('section.card.details',
+        h('div.card-head', h('h2', title), help ? h('p.card-help', help) : null), h('div.fields', fields.slice(at, at += list.length))));
+    }
     const box = h('section.card.details', h('div.card-head', h('h2', 'Details')), h('div.fields', fields));
     if (sight.length) {
       const fe = fmEntry(doc, 'in');
@@ -2630,6 +2695,43 @@
     h('button.btn' + (small ? '.sm' : '.gold'), { type: 'button', onclick: () => copyLink(it.link) }, icon('copy'), small ? 'Copy' : 'Copy link'),
     h('a.btn' + (small ? '.sm' : ''), { href: tripWa(it), target: '_blank', rel: 'noopener', title: it.phone ? 'Opens WhatsApp with ' + it.phone : 'Opens WhatsApp: choose who to send it to' }, icon('chat'), small ? 'WhatsApp' : 'Send on WhatsApp'),
   ];
+
+  // ---- the business profile's send card (#/profile): its first page, its one link, and a message to an agent
+  const PROFILE_LINK = 'https://sunbirdtours.lk/profile';
+  const PROFILE_PDF = '/profile/Sunbird-Lanka-Tours-Business-Profile.pdf'; // (business_profile.py names it)
+  function profileSend() {
+    const see = S.be.siteUrl('/profile/');
+    // a small picture of the first page: the page itself, shrunk
+    const frame = h('iframe', { src: see, title: 'The profile’s first page', tabIndex: -1, scrolling: 'no', loading: 'lazy' });
+    frame.addEventListener('load', () => { try { frame.contentDocument.documentElement.classList.add('in-admin'); } catch (e) { /* another address: shown as it is */ } });
+    const link = h('input', { type: 'text', value: PROFILE_LINK, readOnly: true, 'aria-label': 'The link', onclick: () => link.select() });
+    const name = h('input', { type: 'text', placeholder: 'For example “Anna”', autocomplete: 'off' });
+    const phone = h('input', { type: 'text', inputmode: 'tel', placeholder: 'With the country code', autocomplete: 'off' });
+    const mail = h('input', { type: 'email', placeholder: 'name@agency.com', autocomplete: 'off' });
+    const words = () => 'Hello' + (name.value.trim() ? ' ' + name.value.trim() : '') + ',\n\nThank you for your interest in working with Sunbird Lanka Tours. '
+      + 'Here is our business profile:\n' + PROFILE_LINK + '\n\nSend us your client’s dates and wishes, and we’ll plan the trip with you.\n\nSunbird Lanka Tours';
+    const msg = h('textarea.grow', { value: words(), rows: 7 });
+    let own = false; // the team has typed in the message itself: the name box doesn't write over it any more
+    msg.addEventListener('input', () => { own = true; autoGrow(msg); });
+    const wa = h('a.btn.gold', { target: '_blank', rel: 'noopener' }, icon('chat'), 'Send on WhatsApp');
+    const em = h('a.btn', {}, icon('mail'), 'Send by email');
+    const links = () => {
+      wa.href = 'https://wa.me/' + waDigits(phone.value) + '?text=' + encodeURIComponent(msg.value);
+      em.href = 'mailto:' + encodeURIComponent(mail.value.trim()) + '?subject=' + encodeURIComponent('Business profile: Sunbird Lanka Tours') + '&body=' + encodeURIComponent(msg.value);
+    };
+    [name, phone, mail, msg].forEach(el => el.addEventListener('input', () => { if (el === name && !own) { msg.value = words(); autoGrow(msg); } links(); }));
+    links();
+    return h('section.card.bp-send',
+      h('a.bp-shot', { href: see, target: '_blank', rel: 'noopener', title: 'Open the profile' }, frame),
+      h('div.bp-do',
+        h('div.card-head', h('h2', 'Send it to an agent'), h('p.card-help', 'One link for every agent. It opens on a phone or a computer, and they can save it as a PDF.')),
+        h('div.tr-link', link,
+          h('button.btn', { type: 'button', onclick: () => copyLink(PROFILE_LINK) }, icon('copy'), 'Copy link'),
+          h('a.btn', { href: S.be.siteUrl(PROFILE_PDF), download: true }, icon('down'), 'Download PDF')),
+        h('div.fields',
+          tf('Agent’s name', name), tf('WhatsApp number', phone), tf('Email', mail), tf('Message', msg, null, true)),
+        h('div.tr-end', wa, em)));
+  }
 
   // ---- dates: where a trip is (no dates yet, coming up, on tour now, over)
   const isoDay = t => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
@@ -5468,6 +5570,7 @@
     if (a === 'trips') return viewTrips(b, c).catch(showError);
     if (a === 'dashboard') return viewDashboard().catch(showError);
     if (a === 'planner') return viewPlanner(b, c).catch(showError);
+    if (a === 'profile') return viewDoc('profile', 'business-profile').catch(showError);
     if (a === 'c' && c) return viewDoc(b, c).catch(showError);
     if (a === 'c') return viewCollection(b).catch(showError);
     if (a === 'list') return viewList(b).catch(showError);

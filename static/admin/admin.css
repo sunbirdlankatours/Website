@@ -888,3 +888,12 @@ a.dash-stat:hover { text-decoration: none; border-color: #b7dcf0; }
   .tl-head .tl-name { display: none; }
   .dash-head { flex-wrap: wrap; }
 }
+
+/* the business profile's send card: a small picture of its first page, beside its link and the message */
+.bp-send { display: grid; grid-template-columns: 238px minmax(0, 1fr); gap: 30px; align-items: start; }
+.bp-shot { position: relative; display: block; width: 238px; height: 337px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #fff; box-shadow: var(--shadow); transition: box-shadow .2s, transform .2s; }
+.bp-shot:hover { box-shadow: var(--shadow-up); transform: translateY(-2px); }
+.bp-shot iframe { width: 900px; height: 1123px; border: 0; transform: scale(.3); transform-origin: 0 0; pointer-events: none; }
+.bp-do .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 20px 0 18px; }
+@media (max-width: 1100px) { .bp-do .fields { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .bp-send { grid-template-columns: 1fr; gap: 22px; } .bp-shot { width: 168px; height: 238px; } .bp-shot iframe { transform: scale(.2116); } }

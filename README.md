@@ -170,6 +170,14 @@ the whole downloaded file's contents to the Worker as a secret called `FCM_SERVI
 way as `SETUP_CODE`. Never put that file in this folder or on GitHub. The doorbell needs a deploy with
 wrangler (`npx wrangler deploy` in `worker`); the Cloudflare dashboard's Edit code can't add it.
 
+## Business profile (for travel agents)
+
+Admin panel → **Business profile**: the six pages about Sunbird that go to travel agents, as one link
+(sunbirdtours.lk/profile) and as a PDF. Change the words there and both change about a minute later. The phone
+numbers, reviews, tours and map come from the rest of the site. `business_profile.py` makes the page and has Chrome
+print the PDF; its words are in `content/profile/business-profile.md`, its looks in `static/css/profile.css`. It is
+kept out of the menu, the sitemap and Google.
+
 ## Client trips (itinerary links and thank-you cards)
 
 Admin panel → **Client trips** keeps one page per booked client: their details and dates, the itinerary
