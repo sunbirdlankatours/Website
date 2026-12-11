@@ -1,23 +1,35 @@
 // Gini Raksha mask try-on.
-// Draws the mask in 3D with Three.js and fits it to your face with Google's
-// MediaPipe face tracking. Everything runs in the browser: camera frames and
+// Moves the mask in 3D with Three.js and fits it to your face with Google's
+// MediaPipe face tracking. The mask is a flat drawing in pieces (gini-*.webp),
+// traced from a photo of a real one: sketches/mask-trace (trace.py, web.py). Everything runs in the browser: camera frames and
 // photos are never uploaded anywhere.
 import * as THREE from 'three';
-import { faceSVG, jawSVG, crownSVG, earSVG } from './mask-art.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const BRAND_URL = 'sunbirdtours.lk/mask';
+const MASK_NAME = 'Gini Raksha';
 const SHARE_TEXT = 'I tried on the Gini Raksha, Sri Lanka\'s fire demon mask. Try it:';
 
-// Mask layout, in the face drawing's units (see mask-art.js). Origin = between the eyes.
-const JAW_Y = -277;        // centre of the jaw piece when the mouth is closed
+// Where each piece sits in the traced photo, in its pixels: left, top, right, bottom (printed by web.py).
+const PIECES = {
+  head: [206, 30, 402, 526],
+  jaw: [243, 459, 364, 550],
+  mouth: [241, 459, 367, 543],
+  'wing-l': [41, 166, 215, 441],
+  'wing-r': [395, 165, 571, 442],
+};
+// One pixel of the photo is UNIT mask units, and the mask hangs from the point ORIGIN (between the eyes, a little under
+// their middle, so that its mouth comes closer to yours). At this size its eyes sit over the corners of your eyes.
+const UNIT = 2.15, ORIGIN = [306.9, 363];
 const JAW_DROP = 64;       // how far the jaw drops when the mouth is wide open
-const HEADDRESS = 0.85;    // size of the crown and side flames compared with the face
-const EYE_SPAN = 230;      // mask units between the outer corners of your eyes
+const EYE_SPAN = 218;      // mask units between the outer corners of your eyes (a little under the mask's own, so it covers your cheeks)
+const WING_REST = 0.35;    // how far the wings are swept back (radians); drawn that much wider, so from the front they match the photo
+const WING_OPEN = 0.3;     // how far they swing forward as the mouth opens
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage'), canvas = $('view'), video = $('cam');
+const hero = $('mask'), nameEl = hero.querySelector('.mk-name');   // the page's first screen (build.py mask_page)
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pageURL = new URL('./', location.href).href;
 const track = (name) => { try { if (window.gtag) window.gtag('event', name); } catch (e) { /* analytics is optional */ } };
@@ -52,7 +64,8 @@ const camera = new THREE.OrthographicCamera(0, 1, 1, 0, -10000, 10000);
 
 const U = { time: { value: 0 }, fire: { value: 0 } };
 
-// Flames sway more the further they are from their base, and more when breathing fire.
+// The carving sways a little, more the further it is from where it's fixed, and more when breathing fire: the crown
+// from the brow up (wobble.up), a wing outwards from its peg.
 function material(map, wobble) {
   const m = new THREE.MeshBasicMaterial({ map, transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
   if (wobble) {
@@ -63,18 +76,19 @@ function material(map, wobble) {
       sh.uniforms.uReach = { value: wobble.reach };
       sh.vertexShader = 'uniform float uTime;\nuniform float uFire;\nuniform vec2 uBase;\nuniform float uReach;\n' +
         sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-          float k = clamp(length(position.xy - uBase) / uReach, 0.0, 1.0);
+          float k = clamp(${wobble.up ? '(position.y - uBase.y)' : 'length(position.xy - uBase)'} / uReach, 0.0, 1.0);
           k *= k;
-          float amp = 7.0 + 14.0 * uFire;
+          float amp = 2.5 + 12.0 * uFire;
           transformed.x += sin(uTime * 3.1 + position.y * 0.018 + position.x * 0.011) * amp * k;
           transformed.y += sin(uTime * 4.3 + position.x * 0.025) * amp * 0.5 * k;`);
     };
+    m.customProgramCacheKey = () => 'wobble' + (wobble.up ? 'Up' : 'Out');
   }
   return m;
 }
 
-// The face and jaw bend back at the sides like a real carved mask.
-const curve = (x, y) => -58 * (x / 200) ** 2 - 20 * (y / 300) ** 2;
+// The face bends back at the sides, and the chin a little too, like the real carving (its crown goes straight up).
+const curve = (x, y) => -58 * (x / 200) ** 2 - 20 * (Math.min(0, y) / 300) ** 2;
 
 function plane(map, w, h, x, y, z, { seg = [1, 1], curved = false, wobble = null, order = 0 } = {}) {
   const g = new THREE.PlaneGeometry(w, h, seg[0], seg[1]);
@@ -89,18 +103,18 @@ function plane(map, w, h, x, y, z, { seg = [1, 1], curved = false, wobble = null
   return mesh;
 }
 
-async function svgTexture(svg) {
+// One piece of the mask: its picture on a plane, placed as in the photo. (The page's version stamp, "?v=", is on this
+// script's own address, so a changed picture is fetched again.)
+async function piece(name, { x = 0, y = 0, ...opts } = {}) {
   const img = new Image();
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  img.src = new URL(`./gini-${name}.webp`, import.meta.url).href + new URL(import.meta.url).search;
   await img.decode();
-  const c = document.createElement('canvas');
-  c.width = img.naturalWidth;
-  c.height = img.naturalHeight;
-  c.getContext('2d').drawImage(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.Texture(img);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  const [x0, y0, x1, y1] = PIECES[name];
+  return plane(t, (x1 - x0) * UNIT, (y1 - y0) * UNIT, ((x0 + x1) / 2 - ORIGIN[0]) * UNIT - x, (ORIGIN[1] - (y0 + y1) / 2) * UNIT - y, 0, opts);
 }
 
 function glowTexture() {
@@ -124,38 +138,46 @@ const mask = new THREE.Group();
 mask.matrixAutoUpdate = false;
 mask.visible = false;
 scene.add(mask);
+const wings = [];
 let jaw = null, glow = null, built = false;
 
 async function buildMask() {
-  const [faceT, jawT, crownT, earT] = await Promise.all(
-    [faceSVG(2.5), jawSVG(2.5), crownSVG(2), earSVG(2)].map(svgTexture));
+  // where each wing's peg meets it, and the wing swings round (in the photo, then in mask units)
+  const pegs = [[207.6, 362], [399.5, 363]].map(([x, y]) => [(x - ORIGIN[0]) * UNIT, (ORIGIN[1] - y) * UNIT]);
+  const wing = (name, i) => {
+    const [x0, y0, x1, y1] = PIECES[name], [px, py] = pegs[i];
+    const cx = ((x0 + x1) / 2 - ORIGIN[0]) * UNIT, cy = (ORIGIN[1] - (y0 + y1) / 2) * UNIT;
+    return piece(name, { x: px, y: py, seg: [20, 24], wobble: { x: px - cx, y: py - cy, reach: 420 }, order: 1 });
+  };
+  const headMid = (ORIGIN[1] - (PIECES.head[1] + PIECES.head[3]) / 2) * UNIT;
+  const [head, jawP, mouth, wingL, wingR] = await Promise.all([
+    piece('head', { seg: [24, 40], curved: true, wobble: { x: 0, y: 230 - headMid, reach: 520, up: true }, order: 5 }),
+    piece('jaw', { seg: [20, 12], curved: true, order: 4 }),
+    piece('mouth', { seg: [20, 12], curved: true, order: 3 }),
+    wing('wing-l', 0), wing('wing-r', 1)]);
 
-  glow = plane(glowTexture(), 1300, 1300, 0, 330, -80, { order: 0 });
-  glow.material.blending = THREE.AdditiveBlending;
+  glow = plane(glowTexture(), 1500, 1500, 0, 330, -80, { order: 0 });
+  // Plain "over" blending that also keeps the see-through canvas's own alpha right. Additive blending squared the
+  // alpha, so the glow's faint outer part came out as fully see-through and was cut off in a hard circle.
+  Object.assign(glow.material, {
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
   glow.material.opacity = 0;
   mask.add(glow);
 
-  // Crown: the base of the flames (crown y 690) sits behind the forehead (face y 120).
-  const crown = plane(crownT, 700, 700, 0, 340 * HEADDRESS + 108, -60,
-    { seg: [24, 24], wobble: { x: 0, y: -340, reach: 650 }, order: 1 });
-  crown.scale.setScalar(HEADDRESS);
-  mask.add(crown);
-
-  // Side flames: the ear rosette (480×520 drawing, centre 380, 360) sits on the edge of the face.
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Group();
-    ear.position.set(192 * side, -8, -20);
-    ear.rotation.y = 0.6 * side;
-    ear.scale.setScalar(HEADDRESS);
-    const m = plane(earT, 480, 520, 140 * side, 100, 0, { seg: [20, 20], wobble: { x: 140, y: -100, reach: 420 }, order: 2 });
-    m.scale.x = -side;
-    ear.add(m);
-    mask.add(ear);
-  }
-
-  mask.add(plane(faceT, 400, 500, 0, -22, 0, { seg: [24, 30], curved: true, order: 3 }));
-  jaw = plane(jawT, 400, 250, 0, JAW_Y, 3, { seg: [20, 12], curved: true, order: 4 });
-  mask.add(jaw);
+  [wingL, wingR].forEach((m, i) => {
+    const side = i ? 1 : -1, g = new THREE.Group();
+    g.position.set(pegs[i][0], pegs[i][1], -60);
+    g.scale.x = 1 / Math.cos(WING_REST);
+    g.rotation.y = side * WING_REST;
+    g.add(m);
+    mask.add(g);
+    wings.push({ g, side });
+  });
+  mask.add(mouth, jawP, head);
+  jaw = jawP;
+  jaw.userData.y = jaw.position.y;
   built = true;
 }
 
@@ -182,8 +204,8 @@ const pMat = new THREE.ShaderMaterial({
     void main() {
       float d = length(gl_PointCoord - 0.5) * 2.0;
       if (d > 1.0) discard;
-      float a = pow(1.0 - d, 1.8) * pow(1.0 - vLife, 1.2) * 0.85;
-      vec3 hot = vec3(1.0, 0.96, 0.72), mid = vec3(1.0, 0.62, 0.12), cool = vec3(0.85, 0.12, 0.06);
+      float a = pow(1.0 - d, 1.8) * pow(1.0 - vLife, 1.2) * 0.56;
+      vec3 hot = vec3(1.0, 0.86, 0.42), mid = vec3(1.0, 0.62, 0.12), cool = vec3(0.85, 0.12, 0.06);
       vec3 c = vLife < 0.35 ? mix(hot, mid, vLife / 0.35) : mix(mid, cool, (vLife - 0.35) / 0.65);
       gl_FragColor = vec4(c * a, a);
     }`,
@@ -200,12 +222,12 @@ function emit(s) {
   const i = pNext;
   pNext = (pNext + 1) % MAXP;
   let x, y;
-  if (Math.random() < 0.8) { // from the top of the crown
-    x = (Math.random() * 2 - 1) * 250 * HEADDRESS;
-    y = 108 + (420 + Math.random() * 240 - Math.abs(x) * 0.5) * HEADDRESS;
-  } else { // from the side flames
-    x = (Math.random() < 0.5 ? -1 : 1) * (200 + (130 + Math.random() * 140) * HEADDRESS);
-    y = 30 + Math.random() * 200 * HEADDRESS;
+  if (Math.random() < 0.68) { // from the top of the crown
+    x = (Math.random() * 2 - 1) * 215;
+    y = 500 + Math.random() * 230 - Math.abs(x) * 0.35;
+  } else { // from the wings
+    x = (Math.random() < 0.5 ? -1 : 1) * (290 + Math.random() * 230);
+    y = 60 + Math.random() * 240;
   }
   tmpV.set(x, y, -40).applyMatrix4(mask.matrix);
   upV.set(0, 1, 0).applyQuaternion(cur.quat);
@@ -316,19 +338,53 @@ function layout() {
   viewK = k;
   crop = { x: x0, y: y0, w: vw, h: vh }; // visible part of the image (y down), same as CSS object-fit: cover
   pMat.uniforms.uScale.value = k * renderer.getPixelRatio();
-  const r = $('maskSpot').getBoundingClientRect(), sr = stage.getBoundingClientRect();
-  spot = { x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height };
+  if (stage.dataset.mode === 'intro') placeName();
 }
-window.addEventListener('resize', layout);
+// Where the mask goes on the first screen (the empty box over the buttons), and from that where its name goes: one
+// word on each side, level with the mouth. Measured without transforms, which move things as the page opens or scrolls.
+function placeName() {
+  const el = $('maskSpot');
+  let x = 0, y = 0;
+  for (let e = el; e && e !== hero; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+  spot = { x, y, w: el.offsetWidth, h: el.offsetHeight };
+  const s = introScale();
+  // the name starts just under the wings, beside the jaw, and is sized with the mask
+  hero.style.setProperty('--mk-y', (spot.y + spot.h / 2 + (MASK_MID + WINGS_END) * s).toFixed(1) + 'px');
+  hero.style.setProperty('--mk-gap', (430 * s).toFixed(1) + 'px');
+  hero.style.setProperty('--mk-size', (245 * s).toFixed(1) + 'px');
+  hero.style.setProperty('--mk-top', spot.y.toFixed(1) + 'px');   // the fire dies down above this, off the menu
+}
+// The mask is about 1170 units tall with its mouth open (from the tips of its crown to its tongue, its middle MASK_MID
+// above the point it hangs from) and 1130 wide; its wings end WINGS_END under that point.
+const MASK_MID = 126, WINGS_END = 150;
+const introScale = () => Math.max(0.05, Math.min(spot.h / 1190, (spot.w * 1.04) / 1130));
+const resized = new ResizeObserver(() => layout());
+resized.observe(stage);
+resized.observe($('maskSpot'));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => layout());
+
+// As the page scrolls, the mask and its name float up a little slower than the page and fade, like the words in the
+// middle of every first screen (site.js), and off the screen the mask isn't drawn at all.
+let onScreen = true, drifted = -1;
+new IntersectionObserver((seen) => { onScreen = seen[seen.length - 1].isIntersecting; }).observe(hero);
+function drift() {
+  if (reduceMotion || stage.dataset.mode !== 'intro') return;
+  const y = Math.max(0, Math.min(window.scrollY, hero.offsetHeight));
+  if (y === drifted) return;
+  drifted = y;
+  for (const el of [canvas, nameEl]) {
+    el.style.transform = y ? `translate3d(0,${(y * 0.24).toFixed(1)}px,0)` : '';
+    el.style.opacity = y ? Math.max(0, 1 - (y / hero.offsetHeight) * 1.6).toFixed(3) : '';
+  }
+}
 
 // ------------------------------------------------------------------ start screen preview
 const eul = new THREE.Euler();
 let jawRaw = 0, jawOpen = 0, fireAmt = 0, fireOn = false;
 function idle(t) {
-  // The whole mask spans about 1200 units tall (crown tip to tongue) and 1040 wide.
-  const s = Math.max(0.05, Math.min((spot.h * 1.1) / 1100, spot.w / 1000));
+  const s = introScale();
   const cx = spot.x + spot.w / 2, cy = spot.y + spot.h / 2;
-  tgt.pos.set(cx, world.h - cy - 170 * s, 0);
+  tgt.pos.set(cx, world.h - cy - MASK_MID * s, 0);
   const m = reduceMotion ? 0.3 : 1;
   tgt.quat.setFromEuler(eul.set(Math.sin(t * 0.45) * 0.07 * m, Math.sin(t * 0.6) * 0.4 * m, Math.sin(t * 0.5) * 0.05 * m));
   tgt.s = s;
@@ -484,8 +540,20 @@ async function usePhoto(file) {
 }
 
 // ------------------------------------------------------------------ modes
+// The camera (or photo) covers the whole page: a point on the visitor's path (site.js "the path"), so the phone's Back
+// button and the × both bring back the page as it was. With a finished photo open, Back closes that first.
+function shutLive(leaving) {
+  if ($('result').open) {
+    $('result').close();
+    if (!leaving) return false;
+  }
+  exitLive();
+  return true;
+}
 function enterLive(mode) {
   stage.dataset.mode = mode;
+  document.documentElement.classList.add('mk-on');
+  if (window.SBPath) window.SBPath.open('mask', shutLive);
   $('live').hidden = false;
   mask.visible = false;
   cur.ready = false;
@@ -498,13 +566,21 @@ function enterLive(mode) {
 function exitLive() {
   stopCamera();
   stage.dataset.mode = 'intro';
+  document.documentElement.classList.remove('mk-on');
   $('live').hidden = true;
   setBackground(null);
   setFire(false);
   clearFire();
   setHint('');
   hideToast();
+  drifted = -1;
   layout();
+}
+function closeLive() {
+  if (stage.dataset.mode === 'intro') return;
+  exitLive();
+  if (window.SBPath) window.SBPath.close('mask');
+  $('startCam').focus({ preventScroll: true });
 }
 function setFire(on) {
   fireOn = on;
@@ -520,7 +596,7 @@ function clearFire() {
 
 // ------------------------------------------------------------------ taking the photo
 const logo = new Image();
-logo.src = '../img/logo-white.png';
+logo.src = new URL('../img/logo-white.png', import.meta.url).href;
 
 function copyCanvas(src) {
   const out = document.createElement('canvas');
@@ -563,22 +639,25 @@ function brand(g, w, h) {
   const u = Math.min(w, h) / 100;
   const band = Math.max(60, u * 17);
   const grad = g.createLinearGradient(0, h - band * 1.7, 0, h);
-  grad.addColorStop(0, 'rgba(7,27,32,0)');
-  grad.addColorStop(1, 'rgba(7,27,32,.85)');
+  grad.addColorStop(0, 'rgba(6,14,22,0)');
+  grad.addColorStop(1, 'rgba(6,14,22,.86)');
   g.fillStyle = grad;
   g.fillRect(0, h - band * 1.7, w, band * 1.7);
   const lh = band * 0.5, lw = (lh * 480) / 176, pad = Math.max(14, u * 4);
   if (logo.complete && logo.naturalWidth) g.drawImage(logo, pad, h - pad - lh, lw, lh);
+  // on the right the mask's name in the site's big serif, and under it where to find it
   g.fillStyle = '#fff';
-  g.font = `700 ${Math.round(lh * 0.4)}px Manrope, system-ui, sans-serif`;
   g.textAlign = 'right';
   g.textBaseline = 'alphabetic';
-  g.fillText(BRAND_URL, w - pad, h - pad - lh * 0.24);
+  g.font = `400 ${Math.round(lh * 0.62)}px "Instrument Serif", Georgia, serif`;
+  g.fillText(MASK_NAME, w - pad, h - pad - lh * 0.47);
+  g.font = `500 ${Math.round(lh * 0.27)}px Inter, system-ui, sans-serif`;
+  g.fillText(BRAND_URL, w - pad, h - pad - lh * 0.06);
 }
 function flash() {
   if (reduceMotion) return;
   const f = document.createElement('div');
-  f.className = 'flash';
+  f.className = 'mk-flash';
   stage.appendChild(f);
   setTimeout(() => f.remove(), 400);
 }
@@ -587,6 +666,11 @@ let resultURL = null, resultFile = null, saving = false;
 async function takePhoto() {
   if (saving || $('result').open) return; // saving a big photo can take a moment on phones
   saving = true;
+  // the photo's lettering, if the page hasn't needed it yet (it waits at most a moment)
+  if (document.fonts) await Promise.race([
+    Promise.all([document.fonts.load('400 40px "Instrument Serif"'), document.fonts.load('500 20px Inter')]),
+    new Promise((r) => setTimeout(r, 400)),
+  ]).catch(() => {});
   const out = snapshot();
   brand(out.getContext('2d'), out.width, out.height);
   flash();
@@ -598,7 +682,10 @@ async function takePhoto() {
   resultFile = new File([blob], 'sunbird-gini-raksha.jpg', { type: 'image/jpeg' });
   $('resultImg').src = resultURL;
   $('saveBtn').href = resultURL;
-  $('shareBtn').hidden = !(navigator.canShare && navigator.canShare({ files: [resultFile] }));
+  // the main button (the yellow one) is Share where the device can share a photo, else Save
+  const share = !!(navigator.canShare && navigator.canShare({ files: [resultFile] }));
+  $('shareBtn').hidden = !share;
+  $('saveBtn').classList.toggle('gold', !share);
   $('result').showModal();
   track('mask_photo_taken');
 }
@@ -607,6 +694,10 @@ async function takePhoto() {
 let last = performance.now(), emitAcc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (stage.dataset.mode === 'intro') {
+    if (!onScreen) { last = now; return; }
+    drift();
+  }
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   U.time.value = now / 1000;
@@ -616,16 +707,20 @@ function frame(now) {
 
   const open = Math.min(1, Math.max(0, (jawRaw - 0.08) / 0.42));
   jawOpen += (open - jawOpen) * Math.min(1, dt * 18);
-  if (jaw) jaw.position.y = JAW_Y - jawOpen * JAW_DROP;
+  if (jaw) jaw.position.y = jaw.userData.y - jawOpen * JAW_DROP;
+  // the wings swing forward as the mouth opens, and stir a little
+  for (const w of wings) w.g.rotation.y = w.side * (WING_REST - WING_OPEN * jawOpen + (reduceMotion ? 0 : Math.sin(now / 520 + w.side) * (0.03 + 0.05 * fireAmt)));
 
-  const want = mask.visible && (fireOn || jawOpen > 0.55) ? 1 : 0;
+  // a smaller fire on the first screen, where it only shows what's coming
+  // (once lit, it stays lit until the mouth is well closed, so it doesn't flicker)
+  const want = mask.visible && (fireOn || jawOpen > (fireAmt > 0.3 ? 0.35 : 0.55)) ? (mode === 'intro' ? 0.85 : 1) : 0;
   fireAmt += (want - fireAmt) * Math.min(1, dt * (want ? 8 : 3));
   if (fireAmt > 0.6 && mode === 'camera') firedOnce = true;
   U.fire.value = fireAmt;
   if (glow) glow.material.opacity = fireAmt * 0.7;
   if (mask.visible && fireAmt > 0.05) {
     emitAcc += fireAmt * 300 * dt;
-    while (emitAcc >= 1) { emit(cur.s); emitAcc -= 1; }
+    while (emitAcc >= 1) { emit(cur.s * (mode === 'intro' ? 0.72 : 1)); emitAcc -= 1; }
   }
   updateParticles(dt);
   renderer.render(scene, camera);
@@ -639,7 +734,8 @@ $('photoInput').addEventListener('change', (e) => {
   e.target.value = '';
   if (file) usePhoto(file);
 });
-$('closeBtn').addEventListener('click', exitLive);
+$('closeBtn').addEventListener('click', closeLive);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('result').open) closeLive(); });
 $('shutter').addEventListener('click', takePhoto);
 $('fireBtn').addEventListener('click', () => setFire(!fireOn));
 $('againBtn').addEventListener('click', () => $('result').close());
@@ -650,7 +746,6 @@ $('shareBtn').addEventListener('click', async () => {
     track('mask_photo_shared');
   } catch (e) { /* the person closed the share sheet */ }
 });
-$('aboutBtn').addEventListener('click', () => $('about').showModal());
 for (const d of document.querySelectorAll('dialog')) {
   d.addEventListener('click', (e) => {
     const r = d.getBoundingClientRect();

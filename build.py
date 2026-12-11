@@ -3725,7 +3725,7 @@ class Builder:
                 {"@type": "ListItem", "position": i + 1, "item": {"@type": "Place", "name": p}} for i, p in enumerate(stops)]}
         return {k: v for k, v in trip.items() if v}
 
-    def page(self, url, title, body, description="", image=None, layout="page", noindex=False, schema=None):
+    def page(self, url, title, body, description="", image=None, layout="page", noindex=False, schema=None, head=""):
         s = self.s
         full_title = title if s.get("site_name", "") in title else "%s – %s" % (title, s.get("site_name"))
         og_img = (s.get("url") + image) if image and image.startswith("/") else (s.get("url") + "/img/logo.png")
@@ -3772,7 +3772,7 @@ class Builder:
 {ld}<link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 {fonts}<link rel="stylesheet" href="/css/site.css?v={ver}">
-{gtag}</head>
+{head}{gtag}</head>
 <body class="layout-{layout}{over}">
 {arrive}
 {hello}
@@ -3802,7 +3802,7 @@ class Builder:
             # the labels for Google (schema.org), when the page has them; "</" kept out so the JSON can't end the script
             ld=('<script type="application/ld+json">%s</script>\n' % json.dumps(schema, ensure_ascii=False).replace("</", "<\\/")
                 if schema and not noindex else ""),
-            ver=self.site.ver, layout=layout, fonts=font_preloads(), waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
+            ver=self.site.ver, layout=layout, head=head, fonts=font_preloads(), waicon=ICON["whatsapp"], globe=ICON["globe"], lang_menu=lang_menu,
             # pages that open on a full-screen photo get the see-through header (site.css "the header over a photo")
             over=" over-photo" if body.lstrip().startswith(('<section class="tour-hero', '<section class="kg"')) else "",
             wa=esc(s.get("whatsapp")), phone=esc(s.get("phone")),
@@ -3840,6 +3840,88 @@ class Builder:
         with open(path, "w", encoding="utf-8") as f:
             f.write(doc)
 
+    # ---------------------------------------------------------- the mask try-on (/mask/)
+    MASK_PIECES = ("head", "jaw", "mouth", "wing-l", "wing-r")   # the mask's pictures (static/mask/gini-*.webp)
+
+    def mask_version(self):
+        """A stamp for the mask page's own files (static/mask), so a changed one is fetched again."""
+        h = hashlib.md5()
+        for f in ["mask.css", "mask.js"] + ["gini-%s.webp" % n for n in self.MASK_PIECES]:
+            with open(os.path.join(STATIC, "mask", f), "rb") as fh:
+                h.update(fh.read())
+        return h.hexdigest()[:8]
+
+    def mask_head(self):
+        """The mask page's own stylesheet, on top of site.css, and an early start for the mask's pictures."""
+        v = self.mask_version()
+        return '<link rel="stylesheet" href="/mask/mask.css?v=%s">\n' % v + "".join(
+            '<link rel="preload" as="image" href="/mask/gini-%s.webp?v=%s" fetchpriority="low">\n' % (n, v) for n in self.MASK_PIECES)
+
+    def mask_page(self, p, body):
+        """The mask try-on (content/pages/mask.md, static/mask/). The first screen is like every page's that opens on
+        a photo (.tour-hero, so the header is see-through and the photo drifts as you scroll), but with the mask in
+        the middle and its name in the big serif on both sides of it, under its flames. In layers, from the back:
+        the photo, the name, the mask (the canvas in #stage), the buttons. "Try it on" makes #stage fill the
+        screen, over the header (mask.js, mask.css "mk-on"). Under it the page's own words ("body") beside the
+        real masks, then the photo credits."""
+        words = (p.get("mask_name") or p["title"]).split()
+        means = (p.get("mask_means") or "").split()
+        cam = ('<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/>'
+               '<circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>')
+        hero = (
+            '<section class="tour-hero page-top mk" id="mask">'
+            '<div class="th-bg" aria-hidden="true"><img src="/mask/masks-soft.webp" alt="" fetchpriority="high"><i class="th-dim"></i></div>'
+            '<div class="mk-name"><h1>{name}</h1>{means}</div>'
+            # the mask, and the camera or photo with its controls once it's on
+            '<div class="mk-stage" id="stage" data-mode="intro">'
+            '<canvas id="view" aria-hidden="true"></canvas><video id="cam" playsinline muted></video>'
+            '<div class="mk-live" id="live" hidden>'
+            '<button class="mk-round mk-close" id="closeBtn" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>'
+            '<p class="mk-hint" id="hint" role="status" aria-live="polite"></p>'
+            '<div class="mk-controls"><span></span>'
+            '<button class="mk-shutter" id="shutter" type="button" aria-label="Take photo"><span></span></button>'
+            '<button class="mk-round mk-fire" id="fireBtn" type="button" aria-label="Fire on or off" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.6 2.2 3C10.5 9 11 6 12 3Z"/></svg></button>'
+            '</div></div></div>'
+            '<div class="wrap th-in"><div class="mk-spot" id="maskSpot" aria-hidden="true"></div>'
+            '<p class="th-tag">{tag}</p>'
+            '<p class="th-btns"><button class="btn gold" id="startCam" type="button">Try it on</button>'
+            '<button class="btn ghost" id="pickPhoto" type="button">{cam}Use a photo</button></p>'
+            '<input type="file" id="photoInput" accept="image/*" aria-label="Choose a photo" hidden></div>'
+            '<div class="wrap"><div class="th-foot"><p class="mk-note">{note}</p>'
+            '<a class="th-down" href="#page-start"><span>About the mask</span><i>{arrow}</i></a></div></div>'
+            '</section><span id="page-start" class="th-end"></span>'
+        ).format(name=" ".join('<span>%s</span>' % esc(w) for w in words),
+                 means='<p class="mk-means">%s</p>' % " ".join("<span>%s</span>" % esc(w) for w in means) if means else "",
+                 tag=esc(p.get("tagline") or ""), cam=cam, note=esc(p.get("mask_note") or ""), arrow=ICON["arrow"])
+        # over everything: "loading", a message, and the finished photo
+        over = (
+            '<div class="mk-loading" id="loading" hidden><i aria-hidden="true"></i><p id="loadingText">Loading…</p></div>'
+            '<div class="mk-toast" id="toast" role="alert" hidden></div>'
+            '<dialog class="mk-card" id="result" aria-labelledby="resultTitle"><h2 id="resultTitle">{done}</h2>'
+            '<img id="resultImg" alt="Your photo wearing the mask">'
+            '<div class="mk-card-btns"><button class="btn gold" id="shareBtn" type="button" hidden>Share</button>'
+            '<a class="btn" id="saveBtn" download="sunbird-gini-raksha.jpg" href="#">Save photo</a>'
+            '<button class="btn" id="againBtn" type="button">Take another</button></div>'
+            '<p class="mk-tag">Posting it? Tag us <a href="{insta}" target="_blank" rel="noopener">@sunbirdtours.srilanka</a></p></dialog>'
+            '<noscript><p class="mk-noscript">This page needs JavaScript to show the mask.</p></noscript>'
+        ).format(done=esc(p.get("mask_done") or "Looking fierce!"), insta=esc(self.s.get("instagram") or ""))
+        # the page's own words, beside the real masks
+        pic = p.get("mask_photo")
+        pics = ""
+        if pic:
+            pics = '<figure class="mk-p1"><img src="%s" alt="%s" loading="lazy">%s</figure>' % (
+                esc(pic), esc(p.get("mask_photo_alt") or ""),
+                "<figcaption>%s</figcaption>" % esc(p["mask_photo_caption"]) if p.get("mask_photo_caption") else "")
+            if p.get("mask_photo_2"):
+                pics += '<figure class="mk-p2"><img src="%s" alt="%s" loading="lazy"></figure>' % (
+                    esc(p["mask_photo_2"]), esc(p.get("mask_photo_2_alt") or ""))
+        about = ('<section class="band mk-about"><div class="wrap mk-grid"><div class="mk-prints">%s</div>'
+                 '<div class="mk-words">%s</div></div></section>') % (pics, body)
+        # the page's script: "async", so that the site's own script never waits for the 3D library to arrive
+        script = ('<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"}}</script>'
+                  '<script type="module" async src="/mask/mask.js?v=%s"></script>') % self.mask_version()
+        return hero + about + self.credits_band(p) + over + script
+
     # ---------------------------------------------------------- page types
     def build_pages(self):
         self.site.pages_by_url = {p["url"]: p for p in self.site.pages}
@@ -3851,10 +3933,12 @@ class Builder:
                 self.page(p["url"], p.get("seo_title") or p["title"], body, p.get("description"), p.get("hero_image") or p.get("image"),
                           "month", noindex=bool(p.get("noindex")) or is_draft(p), schema=schema)
                 continue
-            if p.get("layout") not in ("wall", "legal"):   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
+            if p.get("layout") not in ("wall", "legal", "mask"):   # "wall" (Kurutu gee): the page is one full-screen wall, no band round it
                 body = wrap_band(body, sections)
             if p.get("layout") == "legal":   # the policy pages draw their own top and columns
                 body = self.legal_page(p, body)
+            elif p.get("layout") == "mask":   # the mask try-on: a first screen of its own
+                body = self.mask_page(p, body)
             elif p.get("layout") == "about":
                 body = self.about_open(p) + self.about_chapters(body)
             elif p.get("layout") not in ("home", "plain", "wall", "legal"):
@@ -3868,7 +3952,8 @@ class Builder:
                     body = self.hero(p["title"], p.get("tagline"), p.get("image"), crumbs=[(p["title"], None)]) + body
             # seo_title: a page's own line for the browser tab and Google, when it should say more than its big title
             self.page(p["url"], p.get("seo_title") or p["title"], body, p.get("description"), p.get("image"), p.get("layout", "page"),
-                      noindex=bool(p.get("noindex")) or is_draft(p), schema=self.org_schema() if p["url"] == "/" else None)
+                      noindex=bool(p.get("noindex")) or is_draft(p), schema=self.org_schema() if p["url"] == "/" else None,
+                      head=self.mask_head() if p.get("layout") == "mask" else "")
 
     def day_by_day(self, html_):
         """A tour's "## Itinerary" as its own band: one fold-out row per day, and on wide screens a photo
