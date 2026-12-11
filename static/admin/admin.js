@@ -565,7 +565,9 @@
         ]],
         ['Page 5 · Why trust us', '', [
           ['trust_title', 'Title', 'text'],
-          ['trust_photo', 'Photo', 'photo'],
+          ['trust_photo', 'Slide show: first photo', 'photo', 'The PDF has this one.'],
+          ['trust_photo_2', 'Slide show: second photo', 'photo', 'Empty: left out.'],
+          ['trust_photo_3', 'Slide show: third photo', 'photo', 'Empty: left out.'],
           ['quotes', 'Guests’ words', 'list', 'Each one: a few words | the guest’s name as in Guest reviews, which is where their words come from. Four fit the page.'],
           ['care_title', 'Title at the bottom', 'text'],
           ['care', 'How we travel', 'list', 'Each one: name | a sentence. Three fit the page.'],

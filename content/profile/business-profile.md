@@ -30,9 +30,9 @@ services:
   - "Hotels | Handpicked hotels, resorts and villas across the island."
   - "Airport to airport | We meet your clients when they land and look after them until they fly home."
 vehicles:
-  - "Car | up to 3 guests"
+  - "Car | up to 2 guests"
   - "High-roof van | up to 8 guests"
-  - "Tourist coach | up to 32 guests"
+  - "Tourist coach | up to 50 guests"
 hotels:
   - "/img/site/heritance-kandalama.jpg | Heritance Kandalama | Dambulla"
   - "/img/site/cinnamon-lodge.jpg | Cinnamon Lodge | Habarana"
@@ -41,7 +41,9 @@ hotels:
 where_title: "Ancient cities, tea hills, leopards and beaches"
 where_text: "Every tour on our website is a starting point. We change the days, the hotels and the pace for your clients."
 tours: "cultural-heritage-tour, family-tour, luxury-bespoke-tour, north-east-cost-tour, pilgrimage-tour, wellness-tour-itinerary, adventure-nature-based-tours"
-trust_photo: "/img/about/about-elephants.jpg"
+trust_photo: "/img/tours/wilpattu-national-park-day-tour-slider-02.jpg"
+trust_photo_2: "/img/tours/whale-watching-day-tour-slider-01.jpg"
+trust_photo_3: "/img/about/about-elephant-road.jpg"
 trust_title: "{tripadvisor_rating} out of 5 on Tripadvisor"
 quotes:
   - "When plans change | Andrea W"

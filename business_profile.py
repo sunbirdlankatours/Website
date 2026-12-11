@@ -49,6 +49,32 @@ MAP_SKIP = {"Hatton", "Haputale", "Unawatuna", "Bundala", "Kitulgala", "Mihintal
 PHONE_NAMES = {"Colombo", "Negombo", "Jaffna", "Anuradhapura", "Trincomalee", "Sigiriya", "Kandy", "Ella", "Yala",
                "Galle", "Mirissa", "Arugam Bay", "Nuwara Eliya", "Wilpattu", "Bentota"}
 
+# the slide show's photos (page 5): which part of one to keep in view, on a computer and on a phone
+FOCUS = {"/img/tours/wilpattu-national-park-day-tour-slider-02.jpg": ("0 50%", "47% 50%"),
+         "/img/tours/whale-watching-day-tour-slider-01.jpg": ("50% 50%", "62% 50%"),
+         "/img/about/about-elephant-road.jpg": ("50% 70%", "8% 50%")}
+# its photos take turns while it's on the screen; a tap on a dot picks one and stops there
+SHOW = """<script>
+(function () {
+  var show = document.querySelector(".show"), dots = document.querySelector(".dots");
+  if (!show || !dots) return;
+  var pics = [].slice.call(show.querySelectorAll("img")), picks = [].slice.call(dots.children), at = 0, near = false, held = false;
+  function go(i) {
+    var pic = pics[i], ready = pic.decode ? pic.decode() : Promise.resolve();
+    ready.catch(function () {}).then(function () {
+      at = i;
+      pics.forEach(function (p, n) { p.classList.toggle("on", n === i); });
+      picks.forEach(function (d, n) { if (n === i) d.setAttribute("aria-current", "true"); else d.removeAttribute("aria-current"); });
+    });
+  }
+  dots.hidden = false;
+  picks.forEach(function (d, n) { d.addEventListener("click", function () { held = true; go(n); }); });
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !window.IntersectionObserver) return;
+  new IntersectionObserver(function (e) { near = e[e.length - 1].isIntersecting; }, { threshold: .3 }).observe(show);
+  setInterval(function () { if (near && !held && !document.hidden) go((at + 1) % pics.length); }, 5000);
+})();
+</script>"""
+
 
 def build(b, m):
     """Writes the page to _site/profile/. b: build.py's Builder; m: build.py itself (its helpers)."""
@@ -182,12 +208,18 @@ def build(b, m):
             continue
         quotes.append('<li><p class="k">%s</p><blockquote>%s</blockquote><p class="by"><b>%s</b>%s</p></li>' % (
             esc(label), esc(r[1]), esc(r[0]), esc("".join(" · " + x for x in (re.sub(r"\s*\(.*\)", "", r[3]), r[4]) if x))))
+    pics = [x for x in (say("trust_photo"), say("trust_photo_2"), say("trust_photo_3")) if x]
+    show = "".join(photo(x, 1700).replace("<img ", '<img%s style="--at:%s;--at-phone:%s" ' % (
+        ' class="on"' if i == 0 else "", *FOCUS.get(x, ("50% 50%", "50% 50%"))), 1) for i, x in enumerate(pics))
+    dots = '<div class="dots" hidden>%s</div>' % "".join(
+        '<button type="button" aria-label="Photo %d of %d"%s></button>' % (i + 1, len(pics), ' aria-current="true"' if i == 0 else "")
+        for i in range(len(pics))) if len(pics) > 1 else ""
     trust = (
-        '<div class="banner">{photo}<div class="bn-in">{head}<p class="stars" aria-hidden="true">{stars}</p></div></div><div class="body">'
+        '<div class="banner"><div class="show">{show}</div><div class="bn-in">{head}<p class="stars" aria-hidden="true">{stars}</p></div>{dots}</div><div class="body">'
         '<ul class="quotes">{quotes}</ul>'
         '<p class="all"><a href="{ta}">Read all {n} reviews on Tripadvisor</a></p>'
         '<div class="care"><h3>{care_t}</h3><ul>{care}</ul></div></div>'
-    ).format(photo=photo(say("trust_photo"), 1700), head=head("Why trust us", words("trust_title")), stars=STAR * 5, quotes="".join(quotes),
+    ).format(show=show, dots=dots, head=head("Why trust us", words("trust_title")), stars=STAR * 5, quotes="".join(quotes),
              ta=esc(s.get("tripadvisor")), n=esc(s.get("tripadvisor_reviews")), care_t=words("care_title"),
              care="".join("<li><b>%s</b><p>%s</p></li>" % (esc(a), esc(c)) for a, c in rows("care", 2)))
 
@@ -255,11 +287,12 @@ def build(b, m):
 <main class="sheets">
 {pages}
 </main>
+{show}
 </body>
 </html>
 """
     og = link_picture(m, say("cover_photo"))
-    doc = doc.replace("{css}", css).replace("{fonts}", fonts).replace("{pages}", pages)
+    doc = doc.replace("{css}", css).replace("{fonts}", fonts).replace("{pages}", pages).replace("{show}", SHOW)
     for k, v in (("name", esc(s.get("site_name"))), ("desc", words("cover_text")), ("base", esc(base)), ("url", URL), ("og", og), ("pdf", PDF), ("down", DOWN)):
         doc = doc.replace("{%s}" % k, v)
     b.write(URL, doc)
